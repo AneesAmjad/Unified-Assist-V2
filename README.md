@@ -95,4 +95,12 @@ New installations use Win+W, T, M for the Smart clipboard preset.
 - Floater enhancments regarding shelf updates and text holders
 - Support the Unified Browser Extension for the data context switching
 
+# Credits
+Quick Access Popup: https://www.quickaccesspopup.com
+Pie Menu: https://github.com/XMCQCX/RadifyClass-RadifySkinEditor
+Action Chains: Inspird by vivalid Chains
+Scroll Anywhere: Inspired by chrome and firefox extension
+
+
+
 
