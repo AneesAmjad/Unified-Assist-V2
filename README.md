@@ -1,4 +1,6 @@
-# Unified Assist (AHK)
+![Banner](/banner.png)
+# Unified Assist V2 (AHK)
+
 
 Windows desktop utilities built with AutoHotkey v2 and PowerShell.
 
@@ -85,4 +87,12 @@ AI-ready Logs, Exact Log Cleanup and Maximum Logs are retired from new preset
 and action pickers. Existing launcher actions retain their original behavior,
 and existing AI-ready Logs shortcut bindings remain supported on upgrade.
 New installations use Win+W, T, M for the Smart clipboard preset.
+
+
+
+# Roadmap
+- Integrate local LLM
+- Floater enhancments regarding shelf updates and text holders
+- Support the Unified Browser Extension for the data context switching
+
 
