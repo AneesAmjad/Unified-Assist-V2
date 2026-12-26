@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "id": "duck",
+  "name": "Duck",
+  "animated": false,
+  "atlas": "..\\FloaterDuck-states.png",
+  "fallback": "..\\FloaterDuck.png",
+  "cellWidth": 256,
+  "cellHeight": 256,
+  "columns": 5,
+  "rows": 2,
+  "windowWidth": 128,
+  "windowHeight": 160,
+  "states": {
+    "idle": {
+      "loop": false,
+      "frames": [
+        0
+      ],
+      "fps": 0
+    },
+    "hover": {
+      "loop": false,
+      "frames": [
+        1
+      ],
+      "fps": 0
+    },
+    "actions": {
+      "loop": false,
+      "frames": [
+        2
+      ],
+      "fps": 0
+    },
+    "receiving": {
+      "loop": false,
+      "frames": [
+        3
+      ],
+      "fps": 0
+    },
+    "success": {
+      "loop": false,
+      "frames": [
+        4
+      ],
+      "fps": 0
+    },
+    "attention": {
+      "loop": false,
+      "frames": [
+        5
+      ],
+      "fps": 0
+    },
+    "rest": {
+      "loop": false,
+      "frames": [
+        6
+      ],
+      "fps": 0
+    },
+    "tilt-left": {
+      "loop": false,
+      "frames": [
+        7
+      ],
+      "fps": 0
+    },
+    "tilt-right": {
+      "loop": false,
+      "frames": [
+        8
+      ],
+      "fps": 0
+    }
+  }
+}

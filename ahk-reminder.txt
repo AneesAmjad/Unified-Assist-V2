@@ -1,0 +1,19 @@
+; Smart Reminder System - Examples:
+; Basic format: [frequency]x [date] [time] reminder text
+
+;Drink water
+Take eye break
+Stretch your body
+;Drink water
+Do Dikhar
+Focus on Task
+Check posture
+Learn to loose
+
+
+18:00 Checkout
+09:15 Morning Rituals
+
+2026-12-31 15:00 New Year Countdown
+
+
