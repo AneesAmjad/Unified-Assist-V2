@@ -1,4 +1,4 @@
-![Banner](banner.png)
+![Banner](Banner.png)
 # Unified Assist V2 (AHK)
 
 
