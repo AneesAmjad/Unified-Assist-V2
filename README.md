@@ -4,13 +4,13 @@ Windows desktop utilities built with AutoHotkey v2 and PowerShell.
 
 ## Repository layout
 
-- `1- Running/Unified-Assist-v2.ahk` — main entry point.
-- `1- Running/Modules/` — features, shared code, PowerShell workers and assets.
-- `1- Running/Lib/` — third-party libraries.
-- `1- Running/ExternalRun/` — bundled standalone utilities registered in the External Run module.
-- `1- Running/Tests/` — AutoHotkey and PowerShell regression tests and test helpers.
+- `Unified-Assist-v2.ahk` — main entry point.
+- `Modules/` — features, shared code, PowerShell workers and assets.
+- `Lib/` — third-party libraries.
+- `ExternalRun/` — bundled standalone utilities registered in the External Run module.
+- `Tests/` — AutoHotkey and PowerShell regression tests and test helpers.
 - `docs/` — feature and architecture documentation.
-- `3- Others/` and `5- ps1/` — standalone scripts.
+
 
 ## Saved settings
 
@@ -21,7 +21,7 @@ User settings are stored in the Windows Documents folder under `UnifiedAssist` (
 From the repository root, use this default check after changing any AHK module:
 
 ```powershell
-powershell -NoProfile -File "1- Running/Tests/Run-AhkTest.ps1"
+powershell -NoProfile -File "Tests/Run-AhkTest.ps1"
 ```
 
 The runner uses AutoHotkey v2's `/Validate /ErrorStdOut` switches to load and check the master and its includes without starting the application. Supply `-AhkPath` if the interpreter is installed in a nonstandard location. Syntax validation is not a runtime test.
@@ -44,10 +44,10 @@ Only run the focused regression suite relevant to the change:
 Examples:
 
 ```powershell
-powershell -NoProfile -File "1- Running/Tests/Run-AhkTest.ps1" -Name TextCleanup
-powershell -NoProfile -File "1- Running/Tests/Run-AhkTest.ps1" -Name ActionChains
-powershell -NoProfile -File "1- Running/Tests/P0Safety.Tests.ps1"
-powershell -NoProfile -File "1- Running/Tests/LocalAI.Tests.ps1"
+powershell -NoProfile -File "Tests/Run-AhkTest.ps1" -Name TextCleanup
+powershell -NoProfile -File "Tests/Run-AhkTest.ps1" -Name ActionChains
+powershell -NoProfile -File "Tests/P0Safety.Tests.ps1"
+powershell -NoProfile -File "Tests/LocalAI.Tests.ps1"
 ```
 
 Run PowerShell suites directly with `-AhkPath` when necessary. Some suites exercise GUI, input or clipboard behavior; use an appropriate Windows desktop session. Do not treat a syntax check as proof of correct behavior. For cosmetic and Floater UI changes, manually smoke-test the affected interactions instead of creating separate regression suites by default.
