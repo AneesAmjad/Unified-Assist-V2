@@ -55,6 +55,7 @@ SetTitleMatchMode(2)
 #Include Modules\processPauseNative.ahk
 #Include Modules\processPause.ahk
 #Include Modules\windowDock.ahk
+#Include Modules\pictureInPicture.ahk
 #Include Modules\quickItemEditor.ahk
 #Include Modules\actionChainsEditor.ahk
 #Include Modules\Floater.ahk
@@ -232,6 +233,10 @@ UA_MM_Register("Window Dock", true, UA_WD_Enable, UA_WD_Disable)
 UA_MM_AddMenuItem("Window Dock settings...", UA_WD_Settings)
 UA_MM_AddMenuItem("Select window to pin...", UA_WD_Choose)
 UA_MM_MapActions("Window Dock", "window_dock_toggle", "window_dock_choose", "window_dock_clear")
+UA_MM_Register("Picture in Picture", true, UA_PiP_Enable, UA_PiP_Disable)
+UA_MM_AddMenuItem("Picture in Picture options...", UA_PiP_ShowOptions)
+UA_MM_MapActions("Picture in Picture", "pip_toggle")
+UA_PiP_Init()
 UA_MM_AddMenuItem("Edit Floater...", UA_Floater_ShowEditor)
 UA_MM_AddMenuItem("Edit Hot Corners...", UA_HC_ShowEditor)
 UA_MM_AddMenuItem("Edit Pie Menu...", UA_Pie_ShowEditor)
@@ -403,6 +408,7 @@ ScrollLock::Suspend()
 ; WIN + ALT + S - Toggle Shelf panel
 ; WIN + ALT + SHIFT + S - Shelf selected files from Explorer
 ; SHELF PANEL - drag and drop files onto it to shelve them
+; Over a browser Picture-in-Picture window: F / MIDDLE CLICK - Toggle full-work-area view
 
 ;=======================================================================
 ; Shortcuts are defined and registered in Modules\settings.ahk.

@@ -186,6 +186,28 @@ UA_Settings_TestRun() {
         }
         borderWindow.Destroy()
         UA_Settings_Assert(UA_Settings_FindConflicts(Map(), UA_Settings_States()).Length = 0, "Existing defaults have no conflicts")
+        for pipId, pipKey in Map("pip_toggle", "f", "pip_toggle_mouse", "MButton") {
+            foundPip := false
+            for pipBinding in UA_Settings_Bindings {
+                if pipBinding["Id"] != pipId
+                    continue
+                UA_Settings_Assert(pipBinding["Module"] = "Picture in Picture"
+                    && pipBinding["Scope"] = "PiP"
+                    && pipBinding["Default"] = pipKey && !pipBinding["Fixed"]
+                    && IsObject(pipBinding["Callback"]),
+                    pipId " toggles PiP full screen in its hover scope")
+                foundPip := true
+                break
+            }
+            UA_Settings_Assert(foundPip, pipId " appears in shortcut settings")
+        }
+        UA_Settings_Assert(!UA_Settings_Overlap("PiP", "Triage")
+            && !UA_Settings_Overlap("PiP", "Taskbar") && !UA_Settings_Overlap("PiP", "Tray sound")
+            && UA_Settings_Overlap("PiP", "Global") && UA_Settings_Overlap("PiP", "PiP"),
+            "PiP hover shortcuts coexist with window and cursor contexts but not global duplicates")
+        UA_Settings_Assert(UA_Settings_ActionShortcut("pip_toggle", "",
+            Map("pip_toggle", "F (PiP)", "pip_toggle_mouse", "Middle mouse (PiP)")) = "F (PiP) / Middle mouse (PiP)",
+            "PiP action label shows both hover shortcuts")
         UA_Settings_Assert(UA_Settings_ActionShortcut("quickadd_native_picker") = "Win+C", "Native QuickAdd shortcut is Win+C")
         UA_Settings_Assert(UA_Settings_Parse("Win+Alt+P") = "!#P", "Readable modifiers normalize")
         UA_Settings_Assert(UA_Settings_Canonical("#!p") = UA_Settings_Canonical("Win+Alt+P"), "Modifier order and key case do not hide conflicts")

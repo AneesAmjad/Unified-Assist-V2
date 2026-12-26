@@ -39,6 +39,7 @@ Only run the focused regression suite relevant to the change:
 | `QuickCapture.Tests.ps1` | Capture, notes and Inbox persistence |
 | `Automation.Tests.ahk` | Automation recording, scheduling and replay logic |
 | `ActionChains.Tests.ahk` | Action Chain validation, persistence, shortcut sync, sequencing, cancellation and output handoff |
+| `PictureInPicture.Tests.ahk` | PiP detection, sizing geometry, hover scope and full-screen restore |
 | `SmartRename.Tests.ahk` | Rename transforms and filename safety |
 | `TextCleanup.Tests.ahk` | Log filtering, cleanup, redaction and presets |
 | `LocalAI.Tests.ps1` | Local endpoint policy, worker contracts, model metadata and hardware inventory |
@@ -65,6 +66,7 @@ Run PowerShell suites directly with `-AhkPath` when necessary. Some suites exerc
 - [Text cleanup](docs/TEXT-CLEANUP.md)
 - [Smart rename](docs/SMART-RENAME.md)
 - [Local AI foundation](docs/LOCAL-AI.md)
+- [Picture in Picture](docs/PICTURE-IN-PICTURE.md)
 - [GitHub quick issue](docs/GITHUB-QUICK-ISSUE.md)
 - [Git Sync](docs/GIT-SYNC.md)
 

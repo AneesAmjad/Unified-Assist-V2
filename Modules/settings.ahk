@@ -63,6 +63,8 @@ UA_Settings_Define() {
     UA_Settings_Add("window_dock_toggle", "Window Dock", "Pin / unpin active window", "", "Global", (*) => UA_WD_Toggle())
     UA_Settings_Add("window_dock_choose", "Window Dock", "Select window to pin", "", "Global", UA_WD_Choose)
     UA_Settings_Add("window_dock_clear", "Window Dock", "Unpin all windows", "", "Global", UA_WD_Clear)
+    UA_Settings_Add("pip_toggle", "Picture in Picture", "Toggle PiP full screen", "f", "PiP", UA_PiP_ToggleFromHover, "$")
+    UA_Settings_Add("pip_toggle_mouse", "Picture in Picture", "Toggle PiP full screen (mouse)", "MButton", "PiP", UA_PiP_ToggleFromHover, "$")
     UA_Settings_Add("close_class", "Window Management", "Close windows by class", "^+RButton", "Global", (*) => UA_closeClass())
     UA_Settings_Add("force_close_app", "Window Management", "Force close active app (instant)", "^#+!F4", "Global", UA_WM_RecoveryHotkey.Bind("force_close_app"), "$")
     UA_Settings_Add("resume_active_app", "Window Management", "Resume active app", "^#+!r", "Global", UA_WM_RecoveryHotkey.Bind("resume_active_app"), "$")
@@ -287,7 +289,25 @@ UA_Settings_Active(b, *) {
                 return false
         }
     }
+    ; Cursor-over-PiP bindings take precedence over other conditional scopes
+    ; and app-specific captures while the pointer is over the PiP window.
+    if b["Scope"] != "PiP" && b["Scope"] != "Global" && UA_Settings_PiPOwnsBinding(b)
+        return false
     return true
+}
+
+UA_Settings_PiPOwnsBinding(b) {
+    global UA_Settings_Bindings
+    canonical := b.Get("RegisteredCanonical", "")
+    if canonical = "" || !UA_ModuleEnabled("Picture in Picture")
+        return false
+    for pipBinding in UA_Settings_Bindings {
+        if pipBinding["Scope"] != "PiP" || pipBinding.Get("RegisteredCanonical", "") != canonical
+            continue
+        if UA_Settings_ScopeActive(pipBinding)
+            return true
+    }
+    return false
 }
 
 UA_Settings_ScopeActive(b) {
@@ -301,6 +321,8 @@ UA_Settings_ScopeActive(b) {
     scope := b["Scope"]
     if scope = "Global"
         return true
+    if scope = "PiP"
+        return UA_PiP_ScopeActive()
     if UA_Chord_IsAppScope(scope) {
         try return StrLower(WinGetProcessName("A")) = SubStr(scope, 6)
         catch
@@ -391,6 +413,8 @@ UA_Settings_ShortcutLabels() {
         label := UA_Settings_Pretty(key)
         if label != "" && binding["Scope"] = "Taskbar"
             label .= " (taskbar)"
+        else if label != "" && binding["Scope"] = "PiP"
+            label .= " (PiP)"
         labels[binding["Id"]] := label
     }
     return labels
@@ -408,7 +432,8 @@ UA_Settings_ActionAliases() {
         "triage_rename_later", ["triage_r"], "triage_skip", ["triage_s"], "triage_open_folder", ["triage_o"],
         "terminal_here", ["terminal"], "terminal", ["terminal_open"], "action_palette", ["palette"],
         "quick_access_popup", ["qap_mouse", "qap_taskbar", "qap_keyboard"],
-        "pie_launcher", ["pie_toggle", "pie_wheel"], "open_shelf", ["shelf_toggle"], "running_programs", ["running_apps"])
+        "pie_launcher", ["pie_toggle", "pie_wheel"], "open_shelf", ["shelf_toggle"], "running_programs", ["running_apps"],
+        "pip_toggle", ["pip_toggle", "pip_toggle_mouse"])
     return aliases
 }
 
@@ -450,6 +475,10 @@ UA_Settings_Canonical(key) {
 UA_Settings_Overlap(a, b) {
     if a = "Global" || b = "Global" || a = b
         return true
+    ; PiP is a hover-local scope resolved with runtime precedence, so it can
+    ; share keys with window, taskbar, tray and application contexts.
+    if a = "PiP" || b = "PiP"
+        return false
     if UA_Chord_IsAppScope(a) && UA_Chord_IsAppScope(b)
         return false
     if (a = "Tray sound" && InStr("|Taskbar|Explorer|Files|", "|" b "|"))
@@ -811,6 +840,7 @@ UA_Settings_Show(*) {
     g.Add("Button", "x620 y239 w200 h36", "Quick Capture settings...").OnEvent("Click", UA_QC_SettingsShow)
     g.Add("Button", "x620 y293 w200 h36", "External Run...").OnEvent("Click", UA_ER_Show)
     g.Add("Button", "x40 y347 w260 h36", "Scroll Anywhere options...").OnEvent("Click", UA_SA_Show)
+    g.Add("Button", "x330 y347 w260 h36", "Picture in Picture options...").OnEvent("Click", UA_PiP_ShowOptions)
     g.Add("Text", "x40 y405 w780", "Changes made in module editors apply through those editors. Shortcut overrides in this window take priority over popup configuration defaults.")
     tabs.UseTab(4)
     g.SetFont("s11 c" Theme.Get("TextPrimary"))
@@ -885,7 +915,7 @@ UA_Settings_RefreshList() {
 ; Module-local navigation and intrinsic controls are deliberately hidden
 ; in Recommended, but remain searchable and editable where allowed in All.
 UA_Settings_IsModuleLocal(entry) {
-    return entry["Fixed"] || InStr("|Notes|Notes mouse|Triage|Shelf|Palette|Pie|Scroll|", "|" entry["Scope"] "|") != 0
+    return entry["Fixed"] || InStr("|Notes|Notes mouse|Triage|Shelf|Palette|Pie|Scroll|PiP|", "|" entry["Scope"] "|") != 0
 }
 
 UA_Settings_FilterMatches(entry, filterMode) {

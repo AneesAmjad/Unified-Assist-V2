@@ -94,6 +94,7 @@ UA_Diag_ModuleFromFile(file) {
     names := Map("moduleManager", "Module Manager", "sharedUtils", "Shared Utilities", "theme", "Theme",
         "settings", "Settings", "diagnostics", "Diagnostics", "PieLauncher", "Pie Launcher",
         "HotCorners", "Hot Corners", "scrollAnywhere", "Scroll Anywhere", "archivefiles", "Archive Files",
+        "pictureInPicture", "Picture in Picture",
         "actionPalette", "Action Palette", "quickAccessPopup", "Quick Access Popup", "minimizeToTray", "Minimize To Tray",
         "clipboardQueue", "Clipboard Queue", "fileTriageMode", "File Triage Mode", "triageSorting", "File Triage Mode", "quickCaptureInbox", "Quick Capture Inbox",
         "idleMouse", "Idle Mouse", "inputLock", "Input Lock", "inputLockWorker", "Input Lock", "localAI", "Local AI",

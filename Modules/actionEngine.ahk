@@ -168,6 +168,8 @@ UA_Action_Invoke(key, ctx, rawResult := false) {
         return UA_WM_InvokeRecovery(key, ctx)
     if key = "window_dock_toggle"
         return ctx.Get("hwnd", 0) ? UA_WD_Toggle(ctx["hwnd"], ctx.Get("pid", 0)) : false
+    if key = "pip_toggle"
+        return UA_PiP_Toggle(ctx.Get("hwnd", 0), true)
     if key = "text_screen_spellcheck"
         return rawResult ? UA_ExecuteActionResult(key) : UA_ExecuteAction(key)
     if UA_ER_Has(key) || key = "external_run_settings" || key = "action_chains_settings"
@@ -310,6 +312,7 @@ UA_GetActions() {
     UA_actions.Push({key:"window_dock_toggle", name:"Window Dock: Pin / unpin active window", shortcut:"", context:"global"})
     UA_actions.Push({key:"window_dock_choose", name:"Window Dock: Select window to pin", shortcut:"", context:"global"})
     UA_actions.Push({key:"window_dock_clear", name:"Window Dock: Unpin all windows", shortcut:"", context:"global"})
+    UA_actions.Push({key:"pip_toggle", name:"Picture in Picture: Toggle full screen", shortcut:"F / Middle mouse", context:"global"})
     UA_actions.Push({key:"window_last", name:"Last Used Window", shortcut:"Alt+Tab", context:"global"})
     UA_actions.Push({key:"window_next", name:"Task Switcher Forward", shortcut:"Alt+Tab", context:"global"})
     UA_actions.Push({key:"window_previous", name:"Task Switcher Reverse", shortcut:"Alt+Shift+Tab", context:"global"})
@@ -596,6 +599,8 @@ UA_ExecuteActionImpl(UA_key, UA_sourceHwnd := 0) {
         return UA_WD_Choose()
     else if (UA_key = "window_dock_clear")
         return UA_WD_Clear()
+    else if (UA_key = "pip_toggle")
+        return UA_PiP_Toggle(UA_sourceHwnd, true)
     else if (UA_key = "window_last")
         UA_Window_LastUsed()
     else if (UA_key = "window_next")

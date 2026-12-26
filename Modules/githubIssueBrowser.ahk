@@ -60,8 +60,8 @@ UA_GHB_ToggleColumn(ui, index, *) {
         return
     if ui.colVisible[index] {
         shown := 0
-        ; One loop variable over an Array yields the index, so read the value explicitly.
-        for _, visible in ui.colVisible
+        ; v2 gives the value, not the index, when a single loop variable is used.
+        for visible in ui.colVisible
             if visible
                 shown++
         if shown <= 1 {
@@ -85,11 +85,44 @@ UA_GHB_ShowAllColumns(ui, *) {
     UA_GHB_RenderMessage(ui)
 }
 UA_GHB_ApplyColumns(ui) {
-    if !ui.HasProp("layout") || !IsObject(ui.layout)
-        return
+    ; Widths come from the live control and the stored baselines, never from the
+    ; creation-time layout snapshot: a window whose snapshot is missing used to tick the
+    ; menu and save the setting while leaving every column exactly where it was.
     x := 0, y := 0, w := 0, h := 0
     ui.lv.GetPos(&x, &y, &w, &h)
-    UA_GHB_ResizeColumns(ui, w)
+    ui.lv.Opt("-Redraw")
+    try
+        UA_GHB_ResizeColumns(ui, w)
+    finally
+        ui.lv.Opt("+Redraw")
+    UA_GHB_VerifyColumns(ui)
+}
+; A zero width is the only way to hide a ListView column, so report when the control
+; leaves a hidden column expanded instead of making the menu look dead.
+UA_GHB_VerifyColumns(ui) {
+    stuck := ""
+    for index, name in UA_GHB_ColumnNames() {
+        if ui.colVisible[index]
+            continue
+        width := 0
+        try width := ui.lv.GetColWidth(index, false)
+        if width > 0
+            stuck .= (stuck = "" ? "" : ", ") name " " width "px"
+    }
+    if stuck = ""
+        return
+    ui.note := "Windows kept hidden columns expanded: " stuck
+    UA_Diag_Record("GitHub Quick Issue", "Hide column ignored (AutoHotkey " A_AhkVersion ")", ui.note)
+}
+; Width the fixed baselines leave over for the URL column, measured from the shown control
+; so it follows this machine's DPI instead of a hard-coded remainder.
+UA_GHB_UrlCol(ui) {
+    x := 0, y := 0, w := 0, h := 0
+    ui.lv.GetPos(&x, &y, &w, &h)
+    declared := 0
+    for colWidth in ui.lvCols
+        declared += colWidth
+    return Max(w - 18 - declared, 120)
 }
 UA_GHB_Close(*) {
     global UA_GHB_UI
@@ -136,7 +169,7 @@ UA_GHB_Show(*) {
     ui.lvCols := [45, 220, 105, 105, 55, 95, 85, 45, 95, 95, 0, 95]
     ui.colVisible := UA_GHB_LoadColumnVisibility()
     for col, colWidth in ui.lvCols
-        ui.lv.ModifyCol(col, colWidth)
+        ui.lv.ModifyCol(col, ui.colVisible[col] ? colWidth : 0)
     ui.lv.ModifyCol(1, "Integer")
     ui.lv.ModifyCol(8, "Float")
     ui.detail := g.Add("Edit", "xm y+10 w964 r10 ReadOnly Multi +Wrap +VScroll" inputColors)
@@ -156,8 +189,11 @@ UA_GHB_Show(*) {
     g.OnEvent("Size", (guiObj, minMax, width, height) => UA_GHB_Resize(ui, minMax, width, height))
     g.Show("AutoSize")
     Theme.ApplyControls(g)
+    ui.urlCol := UA_GHB_UrlCol(ui)
+    ; Apply the saved visibility before measuring, so a stored hidden set is honoured on
+    ; the first paint and never depends on the layout snapshot.
+    UA_GHB_ApplyColumns(ui)
     ui.layout := UA_GHB_Measure(ui)
-    UA_GHB_ResizeColumns(ui, ui.layout.lv.w)
     ui.search.Focus()
     repoCache := UA_GH_Json(UA_GH_Path("repositories.json"))
     accountCache := UA_GH_Json(UA_GH_Path("browser-account.json"))
@@ -175,7 +211,7 @@ UA_GHB_Show(*) {
     UA_GHB_Refresh(ui)
 }
 UA_GHB_Measure(ui) {
-    layout := { margin: 0, lvCols: ui.lvCols, urlCol: 120 }
+    layout := { margin: 0 }
     ; v2 enumerates plain objects only through OwnProps().
     for name, ctl in ui.OwnProps()
         if IsObject(ctl) && ctl.HasProp("GetPos") {
@@ -184,10 +220,6 @@ UA_GHB_Measure(ui) {
             layout.DefineProp(name, { Value: { x: x, y: y, w: w, h: h } })
         }
     layout.margin := layout.lv.x
-    declared := 0
-    for colWidth in ui.lvCols
-        declared += colWidth
-    layout.urlCol := Max(layout.lv.w - 18 - declared, 120)
     return layout
 }
 UA_GHB_Resize(ui, minMax, width, height) {
@@ -247,7 +279,7 @@ UA_GHB_ResizeColumns(ui, contentW) {
     ; visible text columns and URL keep the baseline proportions and absorb the width
     ; change. Hidden columns get width 0 and give their space to the visible stretch
     ; columns, so no row data is lost when they are shown again.
-    b := ui.layout
+    base := ui.lvCols
     fixedCols := [1, 5, 8, 9, 10, 12]
     stretchCols := [2, 3, 4, 6, 7, 11]
     mins := Map(2, 110, 3, 65, 4, 65, 6, 70, 7, 65, 11, 40)
@@ -256,8 +288,8 @@ UA_GHB_ResizeColumns(ui, contentW) {
         if !ui.colVisible[col] {
             ui.lv.ModifyCol(col, 0)
         } else {
-            ui.lv.ModifyCol(col, b.lvCols[col])
-            fixedSum += b.lvCols[col]
+            ui.lv.ModifyCol(col, base[col])
+            fixedSum += base[col]
         }
     }
     baseSum := 0, minSum := 0, lastCol := 0
@@ -266,23 +298,28 @@ UA_GHB_ResizeColumns(ui, contentW) {
             ui.lv.ModifyCol(col, 0)
             continue
         }
-        baseSum += col = 11 ? b.urlCol : b.lvCols[col]
+        baseSum += col = 11 ? ui.urlCol : base[col]
         minSum += mins[col]
         lastCol := col
     }
     if !lastCol
         return
-    room := Max(contentW - 18 - fixedSum, minSum)
+    room := Max(contentW - 18 - fixedSum, 80)
+    ; Holding the minimums when they no longer fit pushes the tail columns behind a
+    ; horizontal scrollbar, where hiding one changes nothing the user can see; the
+    ; minimums are a preference while the list still fits, not a reason to overflow.
+    fit := minSum <= room
+    smallest := fit ? 0 : 40
     scale := baseSum ? room / baseSum : 0
     used := 0
     for col in stretchCols {
         if !ui.colVisible[col] || col = lastCol
             continue
-        width := Max(Round((col = 11 ? b.urlCol : b.lvCols[col]) * scale), mins[col])
+        width := Max(Round((col = 11 ? ui.urlCol : base[col]) * scale), fit ? mins[col] : smallest)
         ui.lv.ModifyCol(col, width)
         used += width
     }
-    ui.lv.ModifyCol(lastCol, Max(room - used, mins[lastCol]))
+    ui.lv.ModifyCol(lastCol, Max(room - used, fit ? mins[lastCol] : smallest))
 }
 UA_GHB_Refresh(ui, *) {
     if !UA_GHB_Current(ui)
