@@ -6,27 +6,28 @@ Install Git (`git.exe` on PATH). Install GitHub CLI (`gh.exe` on PATH) and authe
 
 ## Entry points
 
-- **Tray:** `Git Sync` submenu contains `Favorites and Status...` (opens the dialog), `Sync All Favorites` (no-dialog batch for every saved favorite), and `Sync Repository...` (folder picker for one repository, no favorites dialog).
-- **Action Palette:** `Git Sync: Favorites and Status` opens the dialog; `Git Sync: Sync Current Repository` syncs the active File Explorer repository; `Git Sync: Sync All Favorites` syncs all saved favorites without a dialog; `Git Sync: Sync Repository...` picks one repository folder and syncs it without a dialog.
+- **Tray:** `Git Sync` submenu contains `Status...` (opens the status dialog), `Sync All Repositories` (no-dialog batch for every saved repository), and `Sync Repository...` (folder picker for one repository, no status dialog).
+- **Action Palette:** `Git Sync: Status` opens the status dialog; `Git Sync: Sync Current Repository` syncs the active File Explorer repository; `Git Sync: Sync All Repositories` syncs all saved repositories without a dialog; `Git Sync: Sync Repository...` picks one repository folder and syncs it without a dialog.
 - **Unified Assist Settings:** all four actions have optional shortcut fields with no default hotkey.
-- **Explorer context menu:** `Git Sync...` appears for selected folders and the folder background after reinstalling the classic menu (Tray > Settings > Install Explorer commands...). Selected folders are synced directly as one single repo or one batch; the favorites dialog is not opened from Explorer. See [Explorer integration](EXPLORER-SHELL.md).
-- **Favorites/status dialog:**
+- **Explorer context menu:** `Git Sync...` appears for selected folders and the folder background after reinstalling the classic menu (Tray > Settings > Install Explorer commands...). Selected folders are synced directly as one single repo or one batch; the status dialog is not opened from Explorer. See [Explorer integration](EXPLORER-SHELL.md).
+- **Status dialog:**
 
   - Shows repository name, branch, status, and path first, followed by compact row action icons at the end of each row (`↻` Fetch origin, `✓` Commit, `↓` Pull, `↑` Push).
+  - The Status column summarizes each repository at a glance: dirty working trees (`Dirty (N changes) - sync blocked`), missing upstream (`No upstream`), clean branches up to date, branches that need a push (`Needs push (ahead N)`), branches that need a pull (`Needs pull (behind N)`), and diverged branches (`Diverged (ahead N, behind M)`). Dirty state is combined with the branch state when both apply.
   - Clicking `↻` fetches the tracking remote (or `origin`) with `--prune --tags` and refreshes status — safe even on dirty working trees.
   - Clicking `✓` opens the Commit dialog for that repository without changing the current multi-selection.
   - Clicking `↓` fetches and fast-forwards only (updating submodules if `HEAD` moved and `.gitmodules` exists), without pushing.
   - Clicking `↑` pushes ahead commits with `--no-follow-tags` without pulling or scanning submodules (or prompts `git push -u origin <branch>` if no upstream is set).
   - Clicking the branch name in the Branch column (shown with a `▾` hint) loads that repository's local branches and opens the Change Branch dialog. Double-clicking a branch cell does not open Explorer.
-  - Right-clicking a row opens quick actions (`Fetch origin`, `Commit...`, `Pull`, `Push`, `Sync`, `Change branch...`, `Open folder`, `Copy path`, `Remove from favorites`). Double-clicking a row (other than the Fetch/Commit/Pull/Push/branch cells) opens the repository folder.
+  - Right-clicking a row opens quick actions (`Fetch origin`, `Commit...`, `Pull`, `Push`, `Sync`, `Change branch...`, `Open folder`, `Copy path`, `Remove`). Double-clicking a row (other than the Fetch/Commit/Pull/Push/branch cells) opens the repository folder.
   - The dialog is resizable; failure prompts offer to highlight the log file directly in File Explorer.
   - `Add folder...` picks any folder and verifies that it is inside a Git repository.
   - `Remove selected` removes saved entries only; it never touches repository files or Git configuration.
   - `Refresh` re-checks local status and clears the cached branch list.
   - `Open logs` opens the Git Sync log folder.
-  - `Sync selected` syncs selected favorites as a single interactive sync (one selected) or as a batch (multiple selected).
-  - `Sync all` syncs all favorites as a batch.
-  - `Commit...` commits the selected favorite repositories locally with a message entered in the Commit dialog (one selected repository or several in sequence). It stages all changes including untracked files, commits on the current branch, and never pushes.
+  - `Sync selected` syncs selected repositories as a single interactive sync (one selected) or as a batch (multiple selected).
+  - `Sync all` syncs all saved repositories as a batch.
+  - `Commit...` commits the selected repositories locally with a message entered in the Commit dialog (one selected repository or several in sequence). It stages all changes including untracked files, commits on the current branch, and never pushes.
   - The Branch column is the branch control: clicking a repository's branch name (or using `Change branch...` in the row context menu) loads that repository's local branches lazily (cached until manual `Refresh`) and switches the checked-out branch safely. It requires a clean working tree and refuses dirty/untracked trees without stashing or discarding anything.
 
 Status checks are local-only and do not fetch. Status detects clean, dirty/untracked, detached HEAD, missing upstream, ahead, behind and diverged local tracking state.
@@ -42,11 +43,11 @@ Sync always works on the branch currently checked out in Git. To sync a differen
 - Works from a clean detached HEAD by switching to the selected local branch.
 - Records the switch in a Git Sync log and refreshes the repository status afterward.
 
-For no-dialog syncs, make sure the repository is already on the desired branch in Git; `Git Sync: Sync All Favorites` and `Sync Repository...` use the checked-out branch of each repository.
+For no-dialog syncs, make sure the repository is already on the desired branch in Git; `Git Sync: Sync All Repositories` and `Sync Repository...` use the checked-out branch of each repository.
 
 ## Committing changes
 
-Select one or more saved repositories in the favorites/status dialog and click `Commit...`, or click the `✓` Commit action on a single row. Enter a commit message in the dialog; empty messages are rejected before anything is staged.
+Select one or more saved repositories in the status dialog and click `Commit...`, or click the `✓` Commit action on a single row. Enter a commit message in the dialog; empty messages are rejected before anything is staged.
 
 For each selected repository the hidden worker:
 
@@ -112,7 +113,7 @@ For a confirmed new branch (`git push -u origin <branch>`):
 
 ### No-dialog sync
 
-`Git Sync: Sync All Favorites` and `Git Sync: Sync Repository...` (Tray > Git Sync or Action Palette) start the same batch pipeline without opening the favorites/status dialog. The repository picker selects one repository; use saved favorites with `Sync All Favorites`, Explorer multi-selection, or the favorites dialog to sync several repositories at once. No-dialog batches use the same current-branch-only and safety rules as other batches: repositories without an upstream are skipped and reported instead of prompting to create one.
+`Git Sync: Sync All Repositories` and `Git Sync: Sync Repository...` (Tray > Git Sync or Action Palette) start the same batch pipeline without opening the status dialog. The repository picker selects one repository; use saved repositories with `Sync All Repositories`, Explorer multi-selection, or the status dialog to sync several repositories at once. No-dialog batches use the same current-branch-only and safety rules as other batches: repositories without an upstream are skipped and reported instead of prompting to create one.
 
 When a no-dialog batch finishes:
 
@@ -121,7 +122,7 @@ When a no-dialog batch finishes:
 - A details prompt opens only when at least one repository failed; successful and skipped-only runs stay quiet apart from the tray notification.
 - The first GitHub HTTPS credential-helper consent prompt still appears if `gh auth setup-git` approval is needed, because that changes Git configuration.
 
-If a sync job is already running, the new action reports that it is busy instead of starting a second worker. If no favorites are saved, `Sync All Favorites` notifies you instead of opening the dialog.
+If a sync job is already running, the new action reports that it is busy instead of starting a second worker. If no repositories are saved, `Sync All Repositories` notifies you instead of opening the dialog.
 
 If credential helper setup is declined during a batch, the batch does not ask again for later repositories; their GitHub HTTPS syncs fail with the declined-credential result. If approved and setup succeeds, later repositories see the configured helper.
 
@@ -140,16 +141,16 @@ A diverged or dirty repository always stops with an explanation, and the command
 
 ## Files and settings
 
-- Favorites configuration: `Documents\UnifiedAssist\GitSync.ini` under `[Favorites]` as numbered paths (`1=...`, `2=...`). Duplicate paths are ignored case-insensitively and gaps in numeric keys are handled safely.
+- Saved repositories configuration: `Documents\UnifiedAssist\GitSync.ini` under the existing `[Favorites]` section as numbered paths (`1=...`, `2=...`). Duplicate paths are ignored case-insensitively and gaps in numeric keys are handled safely.
 - Logs: `Documents\UnifiedAssist\GitSync\Logs\sync-YYYYMMDD-HHMMSS-####.log`. Logs are append-only and include the start header, Git/GitHub CLI commands with output/exit codes, and the final result/summary. Old `sync-*.log` files are pruned automatically (keeping up to 100 logs within 30 days). The worker writes its JSON result atomically; temporary request/result/progress files in the temp folder are removed by the module after each job.
 - `Sync Current Repository` only uses an explicit source window or the active File Explorer window (never falling back to an unrelated background Explorer window).
-- Repository join index: `Documents\UnifiedAssist\GitSync\repo-index.json`, written after every status refresh. Each GitHub repository is keyed by its lower-cased `owner/repo` (derived from `remote.*.url`, preferring `origin`) with `path`, `branch`, `ahead`, `behind`, `dirty` and `checked`. Entries are only added or replaced, never removed, so a repository dropped from Favorites keeps its last-known mapping until it is refreshed again.
+- Repository join index: `Documents\UnifiedAssist\GitSync\repo-index.json`, written after every status refresh. Each GitHub repository is keyed by its lower-cased `owner/repo` (derived from `remote.*.url`, preferring `origin`) with `path`, `branch`, `ahead`, `behind`, `dirty` and `checked`. Entries are only added or replaced, never removed, so a repository that was removed from the saved list keeps its last-known mapping until it is refreshed again.
 - The Issue Browser reads this index instead of running Git: it shows a **Local** column (`branch`, `N↑`/`N↓`, `*` when dirty) and offers **Sync this repo** and **Open folder** in the row menu when the issue's repository has a local working copy. Nothing is fetched here, so the state can be stale until the next Git Sync status refresh, and Git Sync must be enabled for the sync action.
 - Module switch and shortcut state use the existing `Documents\UnifiedAssist\Modules.ini` (Git Sync defaults to disabled) and Unified Assist Settings.
 
 ## Limitations
 
-- Only the current checked-out branch is synced; other branches are fetched as remote-tracking refs only. Use the Branch column picker in the favorites/status dialog before syncing a different local branch.
+- Only the current checked-out branch is synced; other branches are fetched as remote-tracking refs only. Use the Branch column picker in the status dialog before syncing a different local branch.
 - Divergence and conflicts are reported, not resolved. There is no automatic merge, rebase or conflict editor.
 - New-upstream setup only targets the remote named `origin`.
 - Submodules are updated only after a pull that moves `HEAD` when `.gitmodules` is present; already-up-to-date repos are not scanned for submodules.

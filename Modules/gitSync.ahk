@@ -1,6 +1,6 @@
 ;=======================================================================
 ; GIT SYNC - optional, disabled by default, no startup network I/O.
-; Favorites/status dialog, safe per-repo sync, and batch pumping.
+; Status dialog, safe per-repo sync, and batch pumping.
 ; All Git/GitHub CLI work runs in Modules\GitSyncWorker.ps1 (hidden).
 ; Never force-pushes, hard-resets, auto-commits, auto-stashes or deletes branches.
 ;=======================================================================
@@ -108,9 +108,9 @@ UA_GS_SaveFavoritesSafe(paths, ui := 0) {
         UA_GS_SaveFavorites(paths)
         return true
     } catch as err {
-        UA_Diag_Record("Git Sync", "Save favorites", err)
+        UA_Diag_Record("Git Sync", "Save repositories", err)
         if IsObject(ui) && UA_GS_UiCurrent(ui)
-            ui.statusLine.Text := "Could not save favorites: " err.Message
+            ui.statusLine.Text := "Could not save repositories: " err.Message
         return false
     }
 }
@@ -364,7 +364,7 @@ UA_GS_Poll(*) {
 }
 
 ;-----------------------------------------------------------------------
-; Favorites/status dialog
+; Status dialog
 ;-----------------------------------------------------------------------
 
 UA_GS_UiCurrent(ui) {
@@ -418,9 +418,9 @@ UA_GS_StatusText(entry) {
     if ahead > 0 && behind > 0
         branchState := "Diverged (ahead " ahead ", behind " behind ")"
     else if ahead > 0
-        branchState := "Ahead " ahead
+        branchState := "Needs push (ahead " ahead ")"
     else if behind > 0
-        branchState := "Behind " behind
+        branchState := "Needs pull (behind " behind ")"
     return text != "" ? text "; " branchState : branchState
 }
 
@@ -568,7 +568,7 @@ UA_GS_RowContextMenu(ui, ctrl, item, isRightClick, x, y) {
     rowMenu.Add()
     rowMenu.Add("Open folder", (*) => DirExist(path) ? Run('explorer.exe "' path '"') : 0)
     rowMenu.Add("Copy path", (*) => (A_Clipboard := path))
-    rowMenu.Add("Remove from favorites", (*) => UA_GS_RemovePath(ui, path))
+    rowMenu.Add("Remove", (*) => UA_GS_RemovePath(ui, path))
     rowMenu.Show(x, y)
 }
 
@@ -829,7 +829,7 @@ UA_GS_AddFavorite(ui, root, entry := 0) {
         if UA_GS_PathKey(path) = key {
             if IsObject(entry)
                 ui.statuses[key] := entry
-            ui.statusLine.Text := "Already in favorites: " root
+            ui.statusLine.Text := "Already added: " root
             UA_GS_Render(ui)
             return false
         }
@@ -931,7 +931,7 @@ UA_GS_Show(*) {
         return true
     }
     activeFolder := UA_GS_FindExplorerFolder(0, "", true)
-    g := Gui("+Resize +MinSize820x360", "Git Sync - Favorites and Status")
+    g := Gui("+Resize +MinSize820x360", "Git Sync - Status")
     Theme.ApplyWindow(g)
     g.MarginX := 14, g.MarginY := 12
     ui := {
@@ -1621,7 +1621,7 @@ UA_GS_SyncCurrent(sourceHwnd := 0, folderOverride := "") {
     folder := folderOverride != "" ? folderOverride : UA_GS_FindExplorerFolder(sourceHwnd, "", false)
     folder := UA_GS_CleanPath(folder)
     if folder = "" || !DirExist(folder) {
-        UA_GS_Notify("Open a Git repository folder in File Explorer, or use Git Sync favorites.")
+        UA_GS_Notify("Open a Git repository folder in File Explorer, or add it in Git Sync Status.")
         return false
     }
     if IsObject(UA_GS_Gui) && UA_GS_UiCurrent(UA_GS_Gui) {
@@ -1652,8 +1652,8 @@ UA_GS_SyncAllFavorites(*) {
         return UA_GS_Notify("Git Sync is already running. Wait for it to finish.")
     paths := UA_GS_LoadFavorites()
     if !paths.Length
-        return UA_GS_Notify("Git Sync: no saved repositories. Add favorites in Git Sync...")
-    return UA_GS_StartBatch(0, paths, "All favorites", true)
+        return UA_GS_Notify("Git Sync: no saved repositories. Add repositories in Git Sync Status.")
+    return UA_GS_StartBatch(0, paths, "All repositories", true)
 }
 
 UA_GS_SyncFolders(paths) {
