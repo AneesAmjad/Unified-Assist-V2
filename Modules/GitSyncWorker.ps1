@@ -786,9 +786,88 @@ function Invoke-RepositoryCommit($Job) {
     }
 }
 
+function Invoke-RepositoryCommitPush($Job) {
+    $requestedPath = [string]$Job.path
+    $message = [string]$Job.message
+    if ($null -eq $message) { $message = '' }
+    $message = $message.Trim()
+    if ([string]::IsNullOrWhiteSpace($message)) {
+        Stop-WithFailure 'invalid_message' 'Enter a commit message.' 'commit'
+    }
+
+    $alreadyCommitted = [bool]$Job.alreadyCommitted
+    $committed = $false
+    $commitHash = ''
+    $branch = ''
+    $repo = ''
+    $repoRoot = ''
+    if ($alreadyCommitted) {
+        $committed = $true
+        $commitHash = [string]$Job.commit
+        Write-OperationLog ('Commit already completed for this request' + $(if ($commitHash) { ' (' + $commitHash + ')' } else { '' }) + '; continuing with push.')
+    } else {
+        $commitResult = Invoke-RepositoryCommit $Job
+        $committed = [bool]$commitResult.ok
+        $commitHash = if ($committed) { [string]$commitResult.commit } else { '' }
+        $branch = [string]$commitResult.branch
+        $repo = [string]$commitResult.repo
+        $repoRoot = [string]$commitResult.repoRoot
+    }
+
+    $pushJob = @{
+        path = $requestedPath
+        mode = 'push'
+        setUpstream = [bool]$Job.setUpstream
+        allowCredentialSetup = [bool]$Job.allowCredentialSetup
+    }
+    try {
+        $pushResult = Invoke-RepositorySync $pushJob
+    } catch {
+        if ($script:FailureCode -eq 'gh_helper_missing') {
+            $script:Context.committed = $committed
+            if ($commitHash) { $script:Context.commit = $commitHash }
+            throw
+        }
+        if (-not $branch -and $script:Context.ContainsKey('branch')) { $branch = [string]$script:Context.branch }
+        if (-not $repo -and $script:Context.ContainsKey('repo')) { $repo = [string]$script:Context.repo }
+        if (-not $repoRoot -and $script:Context.ContainsKey('repoRoot')) { $repoRoot = [string]$script:Context.repoRoot }
+        $failure = @{
+            ok = $false; code = $script:FailureCode; stage = $script:Stage
+            error = $_.Exception.Message; skipped = $false
+            committed = $committed; repo = $repo; repoRoot = $repoRoot
+            path = $requestedPath; branch = $branch; message = $message
+        }
+        if ($commitHash) { $failure['commit'] = $commitHash }
+        Write-OperationLog ('Failure: code=' + $failure.code + ' stage=' + $failure.stage + ' error=' + $failure.error)
+        return $failure
+    }
+
+    if (-not $branch) { $branch = [string]$pushResult.branch }
+    if (-not $repo) { $repo = [string]$pushResult.repo }
+    if (-not $repoRoot) { $repoRoot = [string]$pushResult.repoRoot }
+    if ($committed -and $pushResult.ok) {
+        $pushResult['code'] = 'committed_pushed'
+        $pushResult['committed'] = $true
+        $pushResult['commit'] = $commitHash
+    } else {
+        $pushResult['committed'] = $committed
+        if ($committed) { $pushResult['commit'] = $commitHash }
+    }
+    $pushResult['message'] = $message
+    $pushResult['branch'] = $branch
+    $pushResult['repo'] = $repo
+    $pushResult['repoRoot'] = $repoRoot
+    $pushResult['path'] = $requestedPath
+    Write-OperationLog ('Commit & push result: ok=' + $pushResult.ok + ' code=' + $pushResult.code + ' committed=' + $committed + $(if ($commitHash) { ' commit=' + $commitHash } else { '' }))
+    return $pushResult
+}
+
 function Invoke-RepositorySync($Job) {
     $requestedPath = [string]$Job.path
     $mode = if ($Job.mode) { ([string]$Job.mode).Trim().ToLowerInvariant() } else { 'sync' }
+    if ($mode -eq 'commit_push') {
+        return Invoke-RepositoryCommitPush $Job
+    }
     if ($mode -notin @('sync', 'fetch', 'pull', 'push')) {
         Stop-WithFailure 'invalid_mode' ('Unknown Git Sync mode: ' + $mode) 'request'
     }
@@ -1050,7 +1129,13 @@ function Invoke-SyncBatch($Job) {
         Write-OperationLog ('--- Git Sync request: ' + $itemPath + ' [mode=' + $itemMode + '] ---')
         $itemResult = $null
         try {
-            $itemJob = @{ path = $itemPath; mode = $itemMode; setUpstream = $setUp; allowCredentialSetup = $allowCred }
+            $itemMessage = if ($item.message) { [string]$item.message } elseif ($Job.message) { [string]$Job.message } else { '' }
+            $itemAlready = if ($item.alreadyCommitted) { $true } elseif ($Job.alreadyCommitted) { $true } else { $false }
+            $itemCommit = if ($item.commit) { [string]$item.commit } elseif ($Job.commit) { [string]$Job.commit } else { '' }
+            $itemJob = @{
+                path = $itemPath; mode = $itemMode; setUpstream = $setUp; allowCredentialSetup = $allowCred
+                message = $itemMessage; alreadyCommitted = $itemAlready; commit = $itemCommit
+            }
             $itemResult = Invoke-RepositorySync $itemJob
             if (-not $itemResult.ok -and $itemResult.code -eq 'missing_upstream') {
                 Write-OperationLog ('Result: ok=False code=missing_upstream ' + [string]$itemResult.error)
@@ -1065,21 +1150,32 @@ function Invoke-SyncBatch($Job) {
             foreach ($key in @('path', 'repo', 'repoRoot', 'branch')) {
                 if ($script:Context.ContainsKey($key) -and $script:Context[$key]) { $itemResult[$key] = $script:Context[$key] }
             }
+            if ($script:Context.committed) {
+                $itemResult['committed'] = $true
+                if ($script:Context.commit) { $itemResult['commit'] = $script:Context.commit }
+            }
             if ($itemResult.code -eq 'gh_helper_missing' -and -not $allowCred) {
                 if ($declined) {
                     $itemResult = @{
                         ok = $false; code = 'credential_declined'; stage = 'credentials'; skipped = $false
                         error = 'GitHub CLI credential helper setup was declined.'
                         path = $itemPath; repo = $(if ($itemResult.repo) { $itemResult.repo } else { '' })
+                        committed = [bool]$itemResult.committed; commit = [string]$itemResult.commit
                     }
                     Write-OperationLog ('Failure: code=credential_declined stage=credentials error=' + $itemResult.error)
                 } else {
                     $remaining = @()
                     for ($j = $i; $j -lt $items.Count; $j++) {
+                        $priorCommitted = if ($j -eq $i) { [bool]$itemResult.committed } else { [bool]$items[$j].alreadyCommitted }
+                        $priorCommit = if ($j -eq $i -and $itemResult.commit) { [string]$itemResult.commit } elseif ($items[$j].commit) { [string]$items[$j].commit } else { '' }
                         $remaining += @{
                             path = [string]$items[$j].path
+                            mode = $(if ($items[$j].mode) { [string]$items[$j].mode } else { '' })
                             setUpstream = [bool]$items[$j].setUpstream
                             allowCredentialSetup = [bool]$items[$j].allowCredentialSetup
+                            message = $(if ($items[$j].message) { [string]$items[$j].message } elseif ($Job.message) { [string]$Job.message } else { '' })
+                            alreadyCommitted = $priorCommitted
+                            commit = $priorCommit
                         }
                     }
                     Write-OperationLog 'Pausing batch to request GitHub CLI credential helper consent.'
@@ -1160,6 +1256,10 @@ try {
     }
     foreach ($key in @('path', 'repo', 'repoRoot', 'branch')) {
         if ($script:Context.ContainsKey($key) -and $script:Context[$key]) { $result[$key] = $script:Context[$key] }
+    }
+    if ($script:Context.committed) {
+        $result['committed'] = $true
+        if ($script:Context.commit) { $result['commit'] = $script:Context.commit }
     }
     Write-OperationLog ('Failure: code=' + $result.code + ' stage=' + $result.stage + ' error=' + $result.error)
     try { Write-Result $result } catch { }

@@ -301,7 +301,7 @@ UA_GS_ReadBatchProgress(job) {
             continue
         key := UA_GS_PathKey(path)
         if ev = "start" {
-            job.ui.notes[key] := "Syncing..."
+            job.ui.notes[key] := (job.HasOwnProp("mode") && job.mode = "commit_push") ? "Committing..." : "Syncing..."
             pos := job.results.Length + entry.Get("index", 0) + 1
             if pos > job.total
                 pos := job.total
@@ -424,29 +424,6 @@ UA_GS_StatusText(entry) {
     return text != "" ? text "; " branchState : branchState
 }
 
-UA_GS_UpdateCurrentLine(ui) {
-    if !UA_GS_UiCurrent(ui)
-        return
-    folder := ui.activeFolder
-    if folder = "" {
-        ui.currentLine.Text := "Current Explorer repository: none detected. Open a repository folder in Explorer, then click Refresh."
-        return
-    }
-    entry := ui.statuses.Get(ui.activeKey, 0)
-    if !IsObject(entry) {
-        ui.currentLine.Text := "Current Explorer folder: " folder " (checking...)"
-        return
-    }
-    if !entry.Get("valid", false) {
-        ui.currentLine.Text := "Current Explorer folder: " folder " - Not a Git repository"
-        return
-    }
-    branch := entry.Get("branch", "")
-    if branch = ""
-        branch := entry.Get("detached", false) ? "(detached HEAD)" : "(unborn)"
-    ui.currentLine.Text := "Current Explorer repository: " entry.Get("name", "") " - branch " branch " - " UA_GS_StatusText(entry)
-}
-
 UA_GS_SelectedKeys(ui) {
     keys := []
     if !UA_GS_UiCurrent(ui)
@@ -501,9 +478,9 @@ UA_GS_UpdateButtons(ui) {
     selectedCount := UA_GS_SelectedKeys(ui).Length
     hasFavorites := ui.favorites.Length > 0
     hasSelection := selectedCount > 0
-    ui.syncSelected.Enabled := !busy && hasFavorites && hasSelection
-    ui.syncAll.Enabled := !busy && hasFavorites
-    ui.commitSelected.Enabled := !busy && hasFavorites && hasSelection
+    ui.syncAll.Text := hasSelection ? "Sync selected" : "Sync all"
+    ui.syncAll.Enabled := !busy && (hasFavorites || hasSelection)
+    ui.commitPush.Enabled := !busy && hasSelection
 }
 
 UA_GS_SelectionChanged(ui) {
@@ -553,6 +530,7 @@ UA_GS_RowContextMenu(ui, ctrl, item, isRightClick, x, y) {
     rowMenu := Menu()
     rowMenu.Add(Chr(0x21BB) "  Fetch origin", (*) => UA_GS_StartSingle(path, ui, "fetch"))
     rowMenu.Add(Chr(0x2713) "  Commit...", (*) => UA_GS_CommitSelected(ui, path))
+    rowMenu.Add(Chr(0x2713) "  Commit & Push...", (*) => UA_GS_CommitPushSelected(ui, path))
     rowMenu.Add(Chr(0x2193) "  Pull", (*) => UA_GS_StartSingle(path, ui, "pull"))
     rowMenu.Add(Chr(0x2191) "  Push", (*) => UA_GS_StartSingle(path, ui, "push"))
     rowMenu.Add("Sync", (*) => UA_GS_StartSingle(path, ui, "sync"))
@@ -560,6 +538,7 @@ UA_GS_RowContextMenu(ui, ctrl, item, isRightClick, x, y) {
     if busy {
         rowMenu.Disable(Chr(0x21BB) "  Fetch origin")
         rowMenu.Disable(Chr(0x2713) "  Commit...")
+        rowMenu.Disable(Chr(0x2713) "  Commit & Push...")
         rowMenu.Disable(Chr(0x2193) "  Pull")
         rowMenu.Disable(Chr(0x2191) "  Push")
         rowMenu.Disable("Sync")
@@ -594,7 +573,6 @@ UA_GS_RemovePath(ui, targetPath) {
     UA_GS_MapDelete(ui.branchCache, targetKey)
     ui.statusLine.Text := "Removed " UA_GS_ItemLabel(targetPath) "."
     UA_GS_Render(ui)
-    UA_GS_UpdateCurrentLine(ui)
 }
 
 UA_GS_Render(ui) {
@@ -728,7 +706,6 @@ UA_GS_StatusDone(job, result) {
             else {
                 ui.statusLine.Text := "Status refresh failed: " result.Get("error", "Git status failed.")
                 UA_GS_Render(ui)
-                UA_GS_UpdateCurrentLine(ui)
             }
         } else if job.kind = "add" {
             if result.Get("ok", false) {
@@ -740,12 +717,10 @@ UA_GS_StatusDone(job, result) {
                     err := IsObject(entry) ? entry.Get("error", "Not a Git repository.") : "Not a Git repository."
                     ui.statusLine.Text := "Could not add " job.folder ": " err
                     UA_GS_Render(ui)
-                    UA_GS_UpdateCurrentLine(ui)
                 }
             } else {
                 ui.statusLine.Text := "Could not check " job.folder ": " result.Get("error", "Git status failed.")
                 UA_GS_Render(ui)
-                UA_GS_UpdateCurrentLine(ui)
             }
         }
     }
@@ -789,7 +764,6 @@ UA_GS_ApplyRefresh(ui, result, paths) {
         UA_GS_SaveFavoritesSafe(newFavorites, ui)
     }
     UA_GS_Render(ui)
-    UA_GS_UpdateCurrentLine(ui)
 }
 
 UA_GS_Refresh(ui, clearNotes := true) {
@@ -802,19 +776,15 @@ UA_GS_Refresh(ui, clearNotes := true) {
         ui.pendingBranchPickerPath := ""
     }
     folder := UA_GS_FindExplorerFolder(0, ui.activeFolder, false)
-    if folder != "" {
+    if folder != ""
         ui.activeFolder := folder
-        ui.activeKey := UA_GS_PathKey(folder)
-    }
     paths := UA_GS_StatusPaths(ui)
     if !paths.Length {
         ui.statuses := Map()
         ui.statusLine.Text := "No saved repositories. Use Add folder..."
         UA_GS_Render(ui)
-        UA_GS_UpdateCurrentLine(ui)
         return
     }
-    ui.statusLine.Text := "Checking repository status..."
     UA_GS_StatusRequest(ui, "refresh", paths, "")
 }
 
@@ -843,7 +813,6 @@ UA_GS_AddFavorite(ui, root, entry := 0) {
     }
     ui.statusLine.Text := "Added repository: " root
     UA_GS_Render(ui)
-    UA_GS_UpdateCurrentLine(ui)
     if !IsObject(entry)
         UA_GS_Refresh(ui, false)
     return true
@@ -911,7 +880,6 @@ UA_GS_RemoveSelected(ui) {
     removed := old.Length - kept.Length
     ui.statusLine.Text := "Removed " removed " saved repositor" (removed = 1 ? "y." : "ies.")
     UA_GS_Render(ui)
-    UA_GS_UpdateCurrentLine(ui)
 }
 
 UA_GS_Show(*) {
@@ -921,10 +889,8 @@ UA_GS_Show(*) {
     if IsObject(UA_GS_Gui) {
         ui := UA_GS_Gui
         folder := UA_GS_FindExplorerFolder(0, "", true)
-        if folder != "" {
+        if folder != ""
             ui.activeFolder := folder
-            ui.activeKey := UA_GS_PathKey(folder)
-        }
         ui.gui.Show()
         try WinActivate("ahk_id " ui.gui.Hwnd)
         UA_GS_Refresh(ui, false)
@@ -937,31 +903,28 @@ UA_GS_Show(*) {
     ui := {
         gui:g, alive:true, favorites:UA_GS_LoadFavorites(), statuses:Map(), notes:Map(),
         rowKeys:[], statusQueue:[], refreshQueued:false, activeFolder:activeFolder,
-        activeKey:UA_GS_PathKey(activeFolder), rendering:false,
+        rendering:false,
         branchCache:Map(), pendingBranchPickerKey:"", pendingBranchPickerPath:"",
         branchPicker:0, commitDialog:0
     }
     UA_GS_Gui := ui
-    ui.intro := g.Add("Text", "xm w920", "Click " Chr(0x21BB) " Fetch, " Chr(0x2713) " Commit, " Chr(0x2193) " Pull, or " Chr(0x2191) " Push on any row, or click a branch name to change it. Right-click a row for more actions. Commit stages all changes and commits locally without pushing. Pull/Push/Sync block dirty trees, fetch the tracking remote and tags, fast-forward only, and never force-push.")
+    ui.intro := g.Add("Text", "xm w920 h22", "Row icons: " Chr(0x21BB) " Fetch, " Chr(0x2713) " Commit, " Chr(0x2193) " Pull, " Chr(0x2191) " Push. Click a branch to switch; right-click for more.")
     ui.lv := g.Add("ListView", "xm y+8 w920 r13 Multi", ["Repository", "Branch", "Status", "Path", " " Chr(0x21BB), Chr(0x2713), Chr(0x2193), Chr(0x2191)])
-    ui.lv.ModifyCol(1, 165)
+    ui.lv.ModifyCol(1, 160)
     ui.lv.ModifyCol(2, 120)
     ui.lv.ModifyCol(3, 250)
-    ui.lv.ModifyCol(4, 260)
-    ui.lv.ModifyCol(5, 34)
-    ui.lv.ModifyCol(6, "32 Center")
-    ui.lv.ModifyCol(7, "32 Center")
-    ui.lv.ModifyCol(8, "32 Center")
-    ui.addFolder := g.Add("Button", "xm y+10 w125", "Add folder...")
-    ui.remove := g.Add("Button", "x+8 yp w135", "Remove selected")
-    ui.refresh := g.Add("Button", "x+8 yp w100", "Refresh")
-    ui.logs := g.Add("Button", "x+8 yp w105", "Open logs")
-    ui.syncSelected := g.Add("Button", "xm y+10 w125", "Sync selected")
-    ui.syncAll := g.Add("Button", "x+8 yp w110", "Sync all")
-    ui.commitSelected := g.Add("Button", "x+8 yp w100", "Commit...")
-    ui.close := g.Add("Button", "x+10 yp w100", "Close")
-    ui.currentLine := g.Add("Text", "xm y+12 w920 h30", "Current Explorer repository: checking...")
-    ui.statusLine := g.Add("Text", "xm y+4 w920 h44", "Ready.")
+    ui.lv.ModifyCol(4, 240)
+    ui.lv.ModifyCol(5, 28)
+    ui.lv.ModifyCol(6, "28 Center")
+    ui.lv.ModifyCol(7, "28 Center")
+    ui.lv.ModifyCol(8, "28 Center")
+    ui.addFolder := g.Add("Button", "xm y+10 w110", "Add folder...")
+    ui.remove := g.Add("Button", "x+7 yp w130", "Remove selected")
+    ui.refresh := g.Add("Button", "x+7 yp w85", "Refresh")
+    ui.logs := g.Add("Button", "x+7 yp w95", "Open logs")
+    ui.syncAll := g.Add("Button", "x+7 yp w125", "Sync all")
+    ui.commitPush := g.Add("Button", "x+7 yp w140", "Commit & Push...")
+    ui.statusLine := g.Add("Text", "xm y+10 w920 h36", "")
     ui.lv.OnEvent("ItemSelect", (*) => UA_GS_SelectionChanged(ui))
     ui.lv.OnEvent("Click", (ctrl, info) => UA_GS_RowClick(ui, ctrl, info))
     ui.lv.OnEvent("DoubleClick", (ctrl, info) => UA_GS_RowDoubleClick(ui, ctrl, info))
@@ -970,17 +933,14 @@ UA_GS_Show(*) {
     ui.remove.OnEvent("Click", (*) => UA_GS_RemoveSelected(ui))
     ui.refresh.OnEvent("Click", (*) => UA_GS_Refresh(ui, true))
     ui.logs.OnEvent("Click", UA_GS_OpenLogs)
-    ui.syncSelected.OnEvent("Click", (*) => UA_GS_SyncSelected(ui))
-    ui.syncAll.OnEvent("Click", (*) => UA_GS_SyncAll(ui))
-    ui.commitSelected.OnEvent("Click", (*) => UA_GS_CommitSelected(ui))
-    ui.close.OnEvent("Click", (*) => UA_GS_Close(ui))
+    ui.syncAll.OnEvent("Click", (*) => UA_GS_SyncAction(ui))
+    ui.commitPush.OnEvent("Click", (*) => UA_GS_CommitPushSelected(ui))
     g.OnEvent("Size", (guiObj, minMax, w, h) => UA_GS_Resize(ui, minMax, w, h))
     g.OnEvent("Close", UA_GS_Close.Bind(ui))
     g.OnEvent("Escape", UA_GS_Close.Bind(ui))
     g.Show("AutoSize")
     Theme.ApplyControls(g)
     UA_GS_Render(ui)
-    UA_GS_UpdateCurrentLine(ui)
     UA_GS_Refresh(ui, false)
     return true
 }
@@ -989,39 +949,31 @@ UA_GS_Resize(ui, minMax, width, height) {
     if !UA_GS_UiCurrent(ui) || minMax = -1
         return
     mX := 14
+    topY := 12
     contentW := Max(width - (mX * 2), 400)
-    introH := 20
-    row1H := 28
-    row2H := 28
-    currentH := 30
-    statusH := 44
-    lvY := 12 + introH + 8
-    bottomStack := 10 + row1H + 10 + row2H + 12 + currentH + 4 + statusH + 12
+    introH := 22
+    buttonH := 28
+    statusH := 36
+    lvY := topY + introH + 8
+    bottomStack := 10 + buttonH + 10 + statusH + 12
     lvH := Max(height - lvY - bottomStack, 110)
 
-    ui.intro.Move(, , contentW)
+    ui.intro.Move(mX, topY, contentW, introH)
     ui.lv.Move(mX, lvY, contentW, lvH)
 
-    r1Y := lvY + lvH + 10
-    ui.addFolder.Move(mX, r1Y)
-    ui.remove.Move(mX + 133, r1Y)
-    ui.refresh.Move(mX + 276, r1Y)
-    ui.logs.Move(mX + 384, r1Y)
+    btnY := lvY + lvH + 10
+    ui.addFolder.Move(mX, btnY)
+    ui.remove.Move(mX + 117, btnY)
+    ui.refresh.Move(mX + 254, btnY)
+    ui.logs.Move(mX + 346, btnY)
+    ui.syncAll.Move(mX + 448, btnY)
+    ui.commitPush.Move(mX + 580, btnY)
+    ui.statusLine.Move(mX, btnY + buttonH + 10, contentW, statusH)
 
-    r2Y := r1Y + row1H + 10
-    ui.syncSelected.Move(mX, r2Y)
-    ui.syncAll.Move(mX + 133, r2Y)
-    ui.commitSelected.Move(mX + 251, r2Y)
-    ui.close.Move(mX + contentW - 100, r2Y)
-
-    curY := r2Y + row2H + 12
-    ui.currentLine.Move(mX, curY, contentW, currentH)
-    ui.statusLine.Move(mX, curY + currentH + 4, contentW, statusH)
-
-    fixedW := 165 + 120 + 34 + 32 + 32 + 32 + 28
-    remW := Max(contentW - fixedW, 240)
-    statusColW := Round(remW * 0.48)
-    pathColW := Max(remW - statusColW, 120)
+    fixedW := 160 + 120 + 28 + 28 + 28 + 28 + 24
+    remW := Max(contentW - fixedW, 200)
+    statusColW := Round(remW * 0.62)
+    pathColW := Max(remW - statusColW, 90)
     ui.lv.ModifyCol(3, statusColW)
     ui.lv.ModifyCol(4, pathColW)
 }
@@ -1294,6 +1246,14 @@ UA_GS_BranchDone(job, result) {
 ;-----------------------------------------------------------------------
 
 UA_GS_CommitSelected(ui, path := "") {
+    UA_GS_OpenCommitDialog(ui, path, false)
+}
+
+UA_GS_CommitPushSelected(ui, path := "") {
+    UA_GS_OpenCommitDialog(ui, path, true)
+}
+
+UA_GS_OpenCommitDialog(ui, path, pushAfter) {
     if !UA_GS_UiCurrent(ui)
         return
     if UA_GS_Busy() {
@@ -1305,7 +1265,7 @@ UA_GS_CommitSelected(ui, path := "") {
     } else {
         paths := UA_GS_SelectedPaths(ui)
         if !paths.Length {
-            ui.statusLine.Text := "Select one or more saved repositories to commit."
+            ui.statusLine.Text := pushAfter ? "Select one or more saved repositories to commit and push." : "Select one or more saved repositories to commit."
             UA_GS_UpdateButtons(ui)
             return
         }
@@ -1319,17 +1279,18 @@ UA_GS_CommitSelected(ui, path := "") {
         ui.statusLine.Text := path != "" ? "Repository folder not found: " path : "No selected repository folders were found."
         return
     }
-    UA_GS_ShowCommitDialog(ui, valid)
+    UA_GS_ShowCommitDialog(ui, valid, pushAfter)
 }
 
-UA_GS_ShowCommitDialog(ui, paths) {
+UA_GS_ShowCommitDialog(ui, paths, pushAfter := false) {
     if !UA_GS_UiCurrent(ui)
         return
     if IsObject(ui.commitDialog) {
         try ui.commitDialog.Destroy()
         ui.commitDialog := 0
     }
-    dlg := Gui(, "Git Sync - Commit")
+    actionLabel := pushAfter ? "Commit & Push" : "Commit"
+    dlg := Gui(, "Git Sync - " actionLabel)
     ui.commitDialog := dlg
     Theme.ApplyWindow(dlg)
     dlg.MarginX := 14, dlg.MarginY := 12
@@ -1338,11 +1299,14 @@ UA_GS_ShowCommitDialog(ui, paths) {
     else
         header := "Repositories (" paths.Length "): " UA_GS_ItemLabel(paths[1]) ", " UA_GS_ItemLabel(paths[2]) (paths.Length > 2 ? ", ..." : "")
     dlg.Add("Text", "xm w420", header)
-    dlg.Add("Text", "xm y+4 w420", "Stages all changes including untracked files, then commits locally. Nothing is pushed.")
+    if pushAfter
+        dlg.Add("Text", "xm y+4 w420", "Stages all changes including untracked files, commits locally, then pushes the current branch without force.")
+    else
+        dlg.Add("Text", "xm y+4 w420", "Stages all changes including untracked files, then commits locally. Nothing is pushed.")
     msgEdit := dlg.Add("Edit", "xm y+10 w420 r4 Multi WantReturn", "")
-    ok := dlg.Add("Button", "xm y+10 w140 Default", "Commit")
+    ok := dlg.Add("Button", "xm y+10 w140 Default", actionLabel)
     cancel := dlg.Add("Button", "x+8 yp w100", "Cancel")
-    ok.OnEvent("Click", (*) => UA_GS_ConfirmCommit(ui, dlg, msgEdit, paths))
+    ok.OnEvent("Click", (*) => UA_GS_ConfirmCommit(ui, dlg, msgEdit, paths, pushAfter))
     cancel.OnEvent("Click", (*) => UA_GS_CloseCommitDialog(ui, dlg))
     dlg.OnEvent("Close", (*) => UA_GS_CloseCommitDialog(ui, dlg))
     dlg.OnEvent("Escape", (*) => UA_GS_CloseCommitDialog(ui, dlg))
@@ -1358,14 +1322,17 @@ UA_GS_CloseCommitDialog(ui, dlg) {
     try dlg.Destroy()
 }
 
-UA_GS_ConfirmCommit(ui, dlg, msgEdit, paths) {
+UA_GS_ConfirmCommit(ui, dlg, msgEdit, paths, pushAfter := false) {
     message := Trim(msgEdit.Text, " `t`r`n")
     if message = "" {
-        MsgBox("Enter a commit message.", "Git Sync - Commit", 48)
+        MsgBox("Enter a commit message.", "Git Sync - " (pushAfter ? "Commit & Push" : "Commit"), 48)
         return
     }
     UA_GS_CloseCommitDialog(ui, dlg)
-    UA_GS_StartCommit(ui, paths, message)
+    if pushAfter
+        UA_GS_StartCommitPush(ui, paths, message)
+    else
+        UA_GS_StartCommit(ui, paths, message)
 }
 
 UA_GS_StartCommit(ui, paths, message) {
@@ -1432,6 +1399,91 @@ UA_GS_StartCommit(ui, paths, message) {
         UA_GS_Render(ui)
     }
     UA_GS_CommitNext(job)
+    return true
+}
+
+UA_GS_StartCommitPush(ui, paths, message) {
+    global UA_GS_SyncJob
+    if !UA_ModuleEnabled("Git Sync", false)
+        return UA_GS_Notify("Enable Git Sync from Tray > Modules.")
+    if UA_GS_Busy() {
+        notice := "Git Sync is already running. Wait for it to finish."
+        if IsObject(ui) && UA_GS_UiCurrent(ui)
+            ui.statusLine.Text := notice
+        else
+            UA_GS_Notify(notice)
+        return false
+    }
+    message := Trim(message, " `t`r`n")
+    if message = "" {
+        if IsObject(ui) && UA_GS_UiCurrent(ui)
+            ui.statusLine.Text := "Enter a commit message."
+        else
+            UA_GS_Notify("Enter a commit message.")
+        return false
+    }
+    items := [], seen := Map()
+    for path in paths {
+        path := UA_GS_CleanPath(path)
+        if path = "" || !DirExist(path)
+            continue
+        key := UA_GS_PathKey(path)
+        if seen.Has(key)
+            continue
+        seen[key] := true
+        items.Push(Map("path", path, "mode", "commit_push", "message", message))
+    }
+    if !items.Length {
+        if IsObject(ui) && UA_GS_UiCurrent(ui)
+            ui.statusLine.Text := "No selected repository folders were found."
+        else
+            UA_GS_Notify("No selected repository folders were found.")
+        return false
+    }
+    try logPath := UA_GS_NewLogPath()
+    catch as err {
+        UA_Diag_Record("Git Sync", "Create commit push log", err)
+        notice := "Could not create Git Sync log: " err.Message
+        if IsObject(ui) && UA_GS_UiCurrent(ui)
+            ui.statusLine.Text := notice
+        else
+            UA_GS_Notify(notice)
+        return false
+    }
+    UA_GS_AppendLog(logPath, "Git Sync commit & push started " FormatTime(, "yyyy-MM-dd HH:mm:ss") " - " items.Length " repositor" (items.Length = 1 ? "y" : "ies"))
+    UA_GS_AppendLog(logPath, "Message: " StrReplace(StrReplace(message, "`r", " "), "`n", " "))
+    if items.Length = 1 {
+        job := {
+            batch:false, headless:false, mode:"commit_push", message:message, ui:ui, logPath:logPath,
+            queue:items, current:0, pid:0, request:"", response:"", results:[], total:1,
+            successes:0, skipped:0, failures:0, declinedCredentials:false, cancelled:false,
+            originLabel:"Commit & Push"
+        }
+        UA_GS_SyncJob := job
+        if IsObject(ui) && UA_GS_UiCurrent(ui) {
+            ui.notes[UA_GS_PathKey(items[1]["path"])] := "Committing..."
+            ui.statusLine.Text := "Commit & Push: " UA_GS_ItemLabel(items[1]["path"]) "..."
+            UA_GS_UpdateButtons(ui)
+            UA_GS_Render(ui)
+        }
+        UA_GS_SyncNext(job)
+        return true
+    }
+    job := {
+        batch:true, headless:false, mode:"commit_push", ui:ui, logPath:logPath, queue:items, current:0,
+        pid:0, request:"", response:"", progressPath:"", progressLines:0, results:[],
+        total:items.Length, successes:0, skipped:0, failures:0,
+        declinedCredentials:false, cancelled:false, originLabel:"Commit & Push"
+    }
+    UA_GS_SyncJob := job
+    if IsObject(ui) && UA_GS_UiCurrent(ui) {
+        for item in items
+            ui.notes[UA_GS_PathKey(item["path"])] := "Queued"
+        ui.statusLine.Text := "Commit & Push: " items.Length " repositor" (items.Length = 1 ? "y" : "ies") "..."
+        UA_GS_UpdateButtons(ui)
+        UA_GS_Render(ui)
+    }
+    UA_GS_SyncBatchNext(job, items)
     return true
 }
 
@@ -1576,6 +1628,14 @@ UA_GS_JobProgress(job) {
     return (job.total - job.queue.Length + 1) "/" job.total
 }
 
+UA_GS_SyncAction(ui) {
+    if !UA_GS_UiCurrent(ui)
+        return
+    if UA_GS_SelectedKeys(ui).Length
+        return UA_GS_SyncSelected(ui)
+    return UA_GS_SyncAll(ui)
+}
+
 UA_GS_SyncSelected(ui) {
     if !UA_GS_UiCurrent(ui)
         return
@@ -1624,10 +1684,8 @@ UA_GS_SyncCurrent(sourceHwnd := 0, folderOverride := "") {
         UA_GS_Notify("Open a Git repository folder in File Explorer, or add it in Git Sync Status.")
         return false
     }
-    if IsObject(UA_GS_Gui) && UA_GS_UiCurrent(UA_GS_Gui) {
+    if IsObject(UA_GS_Gui) && UA_GS_UiCurrent(UA_GS_Gui)
         UA_GS_Gui.activeFolder := folder
-        UA_GS_Gui.activeKey := UA_GS_PathKey(folder)
-    }
     return UA_GS_StartSingle(folder)
 }
 
@@ -1808,7 +1866,8 @@ UA_GS_SyncBatchNext(job, items) {
     job.pid := worker.pid, job.request := worker.request, job.response := worker.response
     if UA_GS_UiCurrent(job.ui) {
         key := UA_GS_PathKey(items[1]["path"])
-        job.ui.notes[key] := "Syncing..."
+        firstMode := items[1].Has("mode") ? items[1]["mode"] : "sync"
+        job.ui.notes[key] := firstMode = "commit_push" ? "Committing..." : "Syncing..."
         job.ui.statusLine.Text := job.originLabel ": " (job.results.Length + 1) "/" job.total " - " UA_GS_ItemLabel(items[1]["path"])
         UA_GS_Render(job.ui)
     }
@@ -1897,13 +1956,16 @@ UA_GS_SyncNext(job) {
         "mode", mode,
         "setUpstream", item.Get("setUpstream", false),
         "allowCredentialSetup", item.Get("allowCredentialSetup", false),
+        "message", item.Get("message", job.HasOwnProp("message") ? job.message : ""),
+        "alreadyCommitted", item.Get("alreadyCommitted", false),
+        "commit", item.Get("commit", ""),
         "logPath", job.logPath
     )
     worker := UA_GS_StartWorker("sync", data, "sync")
     job.pid := worker.pid, job.request := worker.request, job.response := worker.response
     if UA_GS_UiCurrent(job.ui) {
         key := UA_GS_PathKey(item["path"])
-        verb := mode = "fetch" ? "Fetching" : mode = "pull" ? "Pulling" : mode = "push" ? "Pushing" : "Syncing"
+        verb := mode = "fetch" ? "Fetching" : mode = "pull" ? "Pulling" : mode = "push" ? "Pushing" : mode = "commit_push" ? "Committing & pushing" : "Syncing"
         job.ui.notes[key] := verb "..."
         if job.batch
             job.ui.statusLine.Text := job.originLabel ": " UA_GS_JobProgress(job) " - " UA_GS_ItemLabel(item["path"])
@@ -1934,6 +1996,14 @@ UA_GS_ResultLine(path, result) {
                 return name ": Pulled (up to date)"
             return name ": Pulled (" (result.Get("submodules", false) ? "fast-forward, submodules updated" : "fast-forward") ")"
         }
+        if resCode = "committed_pushed" {
+            hash := result.Get("commit", "")
+            if !result.Get("pushed", false)
+                return name ": Committed" (hash != "" ? " (" hash ")" : "") " - nothing to push"
+            if result.Get("newUpstream", false)
+                return name ": Committed & pushed" (hash != "" ? " (" hash ")" : "") " -u origin/" result.Get("branch", "")
+            return name ": Committed & pushed" (hash != "" ? " (" hash ")" : "")
+        }
         if resCode = "pushed" {
             if !result.Get("pushed", false)
                 return name ": Pushed (up to date)"
@@ -1959,7 +2029,12 @@ UA_GS_ResultLine(path, result) {
     code := result.Get("code", "")
     if code = "missing_upstream" || code = "cancelled_upstream" {
         suffix := code = "cancelled_upstream" ? "; push declined" : ""
-        return name ": Skipped (no upstream" suffix ")"
+        line := name ": Skipped (no upstream" suffix ")"
+        if result.Get("committed", false) {
+            hash := result.Get("commit", "")
+            line .= " - committed" (hash != "" ? " " hash : "") " locally"
+        }
+        return line
     }
     message := result.Get("error", "")
     if message = ""
@@ -1967,6 +2042,10 @@ UA_GS_ResultLine(path, result) {
     message := StrReplace(StrReplace(message, "`r", " "), "`n", " ")
     if StrLen(message) > 220
         message := SubStr(message, 1, 217) "..."
+    if result.Get("committed", false) {
+        hash := result.Get("commit", "")
+        return name ": Committed" (hash != "" ? " " hash : "") " locally; push failed - " message
+    }
     return name ": Failed - " message
 }
 
@@ -1982,23 +2061,31 @@ UA_GS_SyncResult(job, item, result) {
         branch := result.Get("branch", "")
         prompt := 'Branch "' branch '" in ' repoLabel " has no upstream." Chr(10)
         prompt .= "Push it to origin/" branch " and set its upstream tracking branch?" Chr(10)
-        if item.Get("mode", "sync") = "push"
+        if item.Get("mode", "sync") = "push" || item.Get("mode", "sync") = "commit_push"
             prompt .= "Unified Assist will run:" Chr(10) "git push -u origin " branch
         else
             prompt .= "Unified Assist will fetch origin and tags, fast-forward if origin/" branch " exists, update submodules if present, then run:" Chr(10) "git push -u origin " branch
+        committed := result.Get("committed", false)
+        commitHash := result.Get("commit", "")
         if MsgBox(prompt, "Git Sync - New Branch", "YesNo Icon?") = "Yes" {
             item["setUpstream"] := true
+            item["alreadyCommitted"] := committed
+            item["commit"] := commitHash
             UA_GS_AppendLog(job.logPath, "User approved git push -u origin " branch " for " repoLabel)
             UA_GS_SyncNext(job)
             return
         }
         result := Map("ok", false, "code", "cancelled_upstream", "skipped", true,
-            "error", "No upstream configured; push was not approved.", "repo", repoLabel, "branch", branch)
+            "error", "No upstream configured; push was not approved.", "repo", repoLabel, "branch", branch,
+            "committed", committed, "commit", commitHash)
         code := "cancelled_upstream"
     } else if code = "gh_helper_missing" && !item.Get("allowCredentialSetup", false) {
+        committed := result.Get("committed", false)
+        commitHash := result.Get("commit", "")
         if job.declinedCredentials {
             result := Map("ok", false, "code", "credential_declined",
-                "error", "GitHub CLI credential helper setup was declined.", "repo", result.Get("repo", ""))
+                "error", "GitHub CLI credential helper setup was declined.", "repo", result.Get("repo", ""),
+                "committed", committed, "commit", commitHash)
             code := "credential_declined"
         } else {
             prompt := "GitHub HTTPS remotes are configured, but GitHub CLI is not the Git credential helper for github.com." Chr(10)
@@ -2006,13 +2093,16 @@ UA_GS_SyncResult(job, item, result) {
             prompt .= "This updates your Git configuration for GitHub hosts. Decline to leave Git configuration unchanged."
             if MsgBox(prompt, "Git Sync - GitHub Credentials", "YesNo Default2 Icon!") = "Yes" {
                 item["allowCredentialSetup"] := true
+                item["alreadyCommitted"] := committed
+                item["commit"] := commitHash
                 UA_GS_AppendLog(job.logPath, "User approved gh auth setup-git.")
                 UA_GS_SyncNext(job)
                 return
             }
             job.declinedCredentials := true
             result := Map("ok", false, "code", "credential_declined",
-                "error", "GitHub CLI credential helper setup was declined.", "repo", result.Get("repo", ""))
+                "error", "GitHub CLI credential helper setup was declined.", "repo", result.Get("repo", ""),
+                "committed", committed, "commit", commitHash)
             code := "credential_declined"
         }
     }
@@ -2043,7 +2133,8 @@ UA_GS_RecordResult(job, item, result) {
 }
 
 UA_GS_SummaryText(job) {
-    return "Git Sync " job.originLabel ": " job.successes " synced, " job.skipped " skipped, " job.failures " failed."
+    verb := job.originLabel = "Commit & Push" ? "succeeded" : "synced"
+    return "Git Sync " job.originLabel ": " job.successes " " verb ", " job.skipped " skipped, " job.failures " failed."
 }
 
 UA_GS_NotificationText(job) {
@@ -2100,7 +2191,10 @@ UA_GS_FinishSync(job) {
         return
     }
     if result.Get("code", "") = "cancelled_upstream" {
-        UA_GS_Notify("Git Sync skipped: no upstream configured.")
+        if result.Get("committed", false)
+            UA_GS_Notify("Git Sync: " UA_GS_ResultLine(first.path, result))
+        else
+            UA_GS_Notify("Git Sync skipped: no upstream configured.")
         return
     }
     detail := "Git Sync stopped: " UA_GS_ResultLine(first.path, result)

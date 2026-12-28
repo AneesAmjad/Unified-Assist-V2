@@ -19,15 +19,14 @@ Install Git (`git.exe` on PATH). Install GitHub CLI (`gh.exe` on PATH) and authe
   - Clicking `↓` fetches and fast-forwards only (updating submodules if `HEAD` moved and `.gitmodules` exists), without pushing.
   - Clicking `↑` pushes ahead commits with `--no-follow-tags` without pulling or scanning submodules (or prompts `git push -u origin <branch>` if no upstream is set).
   - Clicking the branch name in the Branch column (shown with a `▾` hint) loads that repository's local branches and opens the Change Branch dialog. Double-clicking a branch cell does not open Explorer.
-  - Right-clicking a row opens quick actions (`Fetch origin`, `Commit...`, `Pull`, `Push`, `Sync`, `Change branch...`, `Open folder`, `Copy path`, `Remove`). Double-clicking a row (other than the Fetch/Commit/Pull/Push/branch cells) opens the repository folder.
-  - The dialog is resizable; failure prompts offer to highlight the log file directly in File Explorer.
+  - Right-clicking a row opens quick actions (`Fetch origin`, `Commit...`, `Commit & Push...`, `Pull`, `Push`, `Sync`, `Change branch...`, `Open folder`, `Copy path`, `Remove`). Double-clicking a row (other than the Fetch/Commit/Pull/Push/branch cells) opens the repository folder.
+  - The dialog is resizable and closes with its title-bar X or `Esc`; failure prompts offer to highlight the log file directly in File Explorer.
   - `Add folder...` picks any folder and verifies that it is inside a Git repository.
   - `Remove selected` removes saved entries only; it never touches repository files or Git configuration.
   - `Refresh` re-checks local status and clears the cached branch list.
   - `Open logs` opens the Git Sync log folder.
-  - `Sync selected` syncs selected repositories as a single interactive sync (one selected) or as a batch (multiple selected).
-  - `Sync all` syncs all saved repositories as a batch.
-  - `Commit...` commits the selected repositories locally with a message entered in the Commit dialog (one selected repository or several in sequence). It stages all changes including untracked files, commits on the current branch, and never pushes.
+  - The single sync button is dual-purpose: with rows selected it reads `Sync selected` and syncs those repositories as a single interactive sync (one selected) or as a batch (multiple selected); with no selection it reads `Sync all` and syncs every saved repository as a batch.
+  - `Commit & Push...` opens the Commit & Push dialog for the selected repositories (one selected repository or several in sequence): it stages all changes including untracked files, commits on the current branch, and then pushes that branch without force. A commit-only action remains available from the row `✓` icon and the row context menu (`Commit...`).
   - The Branch column is the branch control: clicking a repository's branch name (or using `Change branch...` in the row context menu) loads that repository's local branches lazily (cached until manual `Refresh`) and switches the checked-out branch safely. It requires a clean working tree and refuses dirty/untracked trees without stashing or discarding anything.
 
 Status checks are local-only and do not fetch. Status detects clean, dirty/untracked, detached HEAD, missing upstream, ahead, behind and diverged local tracking state.
@@ -45,20 +44,24 @@ Sync always works on the branch currently checked out in Git. To sync a differen
 
 For no-dialog syncs, make sure the repository is already on the desired branch in Git; `Git Sync: Sync All Repositories` and `Sync Repository...` use the checked-out branch of each repository.
 
-## Committing changes
+## Committing and pushing changes
 
-Select one or more saved repositories in the status dialog and click `Commit...`, or click the `✓` Commit action on a single row. Enter a commit message in the dialog; empty messages are rejected before anything is staged.
+There are two explicit commit flows in the status dialog; both ask for a commit message first and reject empty messages before anything is staged:
 
-For each selected repository the hidden worker:
+- **Commit only:** click the `✓` Commit icon on a row or choose `Commit...` in the row context menu. It stages and commits locally and never pushes.
+- **Commit & Push:** select one or more saved repositories and click `Commit & Push...` in the footer, or choose `Commit & Push...` in a row's context menu. It stages, commits, then pushes in one flow.
+
+For each repository the hidden worker:
 
 - Verifies the folder is a Git repository and reads the current branch with `git status --porcelain=v2 --branch --untracked-files=normal`.
 - Blocks detached HEAD, unborn branches, unmerged paths, and in-progress merge/cherry-pick/revert/rebase/bisect operations before staging or committing.
-- Reports `nothing_to_commit` as skipped when the working tree has no changes.
+- Reports `nothing_to_commit` as skipped when the working tree has no changes. For Commit & Push, a clean tree still checks the push so previously committed local work can be pushed.
 - Stages all changes including untracked files (`git add -A`) and commits them on the current branch (`git commit -m "<message>"`).
-- Records the command and result in the Git Sync log and reports the new short commit hash and branch.
-- Never pushes, amends, rewrites history, or changes branches; push or sync separately afterward.
+- For Commit & Push only, pushes the current branch using the same safe push rules as the Push action: an explicit branch refspec, no tag following, and no force flags. If the branch has no upstream, the usual prompt offers `git push -u origin <branch>`; the push runs only after that approval. If the push is declined or fails, the local commit is kept and the result reports it as committed locally.
+- Records the commands and results in the Git Sync log and reports the new short commit hash and branch.
+- Never amends, rewrites history, or changes branches. Commit only does not push.
 
-Manual commits are explicit user actions only. Nothing in automated status checks or syncs commits, stashes, resets, or discards changes.
+When several repositories are selected, Commit & Push processes them sequentially in one hidden worker with the same commit message for each. Manual commits are explicit user actions only. Nothing in automated status checks or syncs commits, stashes, resets, or discards changes.
 
 ## Interactive sync behavior
 
@@ -109,7 +112,7 @@ For a confirmed new branch (`git push -u origin <branch>`):
 
 ## Batch sync
 
-`Sync all`, multi-selection `Sync selected`, and Explorer multi-folder Git Sync run repositories sequentially inside a single hidden worker process (`sync_batch`), streaming per-repository progress to the dialog while caching `gh auth status` across the batch. If a repository needs `gh auth setup-git` consent, the batch pauses to prompt once and resumes the remaining repositories in a single worker. A failure or skip is recorded and the batch continues with the next repository. At the end, the dialog/Explorer batch shows a summary dialog listing each repository's result (limited to the first 25 lines; the full command log is on disk) and the log location. One sync job runs at a time across Unified Assist; status checks use a separate worker slot and run in parallel (up to 6 repositories concurrently) using single-call `git status --porcelain=v2 --branch`.
+The dual-purpose Sync button (`Sync all` with no selection, `Sync selected` with a selection that has more than one repository), multi-selection `Commit & Push...`, and Explorer multi-folder Git Sync run repositories sequentially inside a single hidden worker process (`sync_batch`), streaming per-repository progress to the dialog while caching `gh auth status` across the batch. If a repository needs `gh auth setup-git` consent, the batch pauses to prompt once and resumes the remaining repositories in a single worker. A failure or skip is recorded and the batch continues with the next repository. At the end, the dialog/Explorer batch shows a summary dialog listing each repository's result (limited to the first 25 lines; the full command log is on disk) and the log location. One sync job runs at a time across Unified Assist; status checks use a separate worker slot and run in parallel (up to 6 repositories concurrently) using single-call `git status --porcelain=v2 --branch`.
 
 ### No-dialog sync
 
@@ -132,12 +135,12 @@ Git Sync never:
 
 - force-pushes (`--force`, `--force-with-lease`, `-f`);
 - hard-resets, rebases, auto-merges or deletes branches;
-- auto-commits, auto-stashes or discards changes (the explicit `Commit...` action only commits when you enter a message and confirm);
+- auto-commits, auto-stashes or discards changes (only the explicit `Commit...` and `Commit & Push...` actions commit, and only after you enter a message and confirm);
 - pushes local tags automatically;
 - modifies files or Git configuration just by checking status;
 - runs a hidden interactive terminal or credential prompt.
 
-A diverged or dirty repository always stops with an explanation, and the command log records Git commands, output, exit codes and results.
+A diverged repository or dirty working tree stops sync/fetch/pull/push with an explanation (explicit `Commit` / `Commit & Push` stage the changes first), and the command log records Git commands, output, exit codes and results.
 
 ## Files and settings
 
@@ -157,11 +160,11 @@ A diverged or dirty repository always stops with an explanation, and the command
 - Authentication must work non-interactively in the hidden worker (SSH agent, existing credential helper/manager, or approved `gh` helper). Run Git manually once if you need an interactive login or host-key confirmation.
 - Explorer context-menu registrations already installed on a machine are not updated automatically; reinstall the Explorer menu to see the new folder/background Git Sync commands.
 - Automated tests use temporary local repositories and a mock `gh.exe`. Smoke-test against your real remote types (GitHub HTTPS with `gh`, SSH, other HTTPS) on Windows before relying on it for important repositories.
-- `Commit...` always stages all changes (including untracked files) and uses one message for every selected repository. It has no partial staging or amend UI and does not push after committing.
+- `Commit...` and `Commit & Push...` always stage all changes (including untracked files) and use one message for every selected repository. There is no partial staging or amend UI. `Commit & Push...` does not fetch or pull before pushing, so a remote that moved ahead rejects the push after the local commit is created; the local commit remains and you can run Sync and Push afterward.
 
 ## Tests
 
-`1- Running\Tests\GitSync.Tests.ps1` exercises the PowerShell worker with real temporary Git repositories and bare remotes (status states, branch listing/switching, manual commit staging/blocking without push, dirty/detached/missing upstream/missing origin blocks, `gh` auth and credential-helper consent/failure, fetch/prune/tags, fast-forward pull, recursive submodule update, ahead push without tags or force, new-upstream push `-u`, new-upstream existing-remote fast-forward, diverged stops) and runs an AutoHotkey harness for favorites INI handling, status/result/commit formatting, batch continuation bookkeeping, shortcut/action registration, worker command mapping and disabled-module behavior.
+`1- Running\Tests\GitSync.Tests.ps1` exercises the PowerShell worker with real temporary Git repositories and bare remotes (status states, branch listing/switching, manual commit staging/blocking without push, commit & push success/no-op/missing-upstream retry/batch/push-failure behavior, dirty/detached/missing upstream/missing origin blocks, `gh` auth and credential-helper consent/failure, fetch/prune/tags, fast-forward pull, recursive submodule update, ahead push without tags or force, new-upstream push `-u`, new-upstream existing-remote fast-forward, diverged stops) and runs an AutoHotkey harness for favorites INI handling, status/result/commit formatting, batch continuation bookkeeping, shortcut/action registration, worker command mapping and disabled-module behavior.
 
 Run (AutoHotkey v2 path is auto-detected from the standard Program Files/LocalAppData locations, or pass `-AhkPath`):
 

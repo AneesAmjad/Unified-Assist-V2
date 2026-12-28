@@ -321,6 +321,27 @@ public class MockGitSyncGh {
         $result = Invoke-Worker -Payload $payload
         return [pscustomobject]@{ Result = $result; LogPath = $LogPath; Log = (Read-Log -Path $LogPath) }
     }
+    function Invoke-CommitPush {
+        param(
+            [Parameter(Mandatory=$true)][string]$RepoPath,
+            [Parameter(Mandatory=$true)][string]$Message,
+            [switch]$SetUpstream,
+            [switch]$AllowCredentialSetup
+        )
+        $script:logCounter++
+        $LogPath = Join-Path $testRoot ("logs\commit-push-{0}.log" -f $script:logCounter)
+        $payload = [ordered]@{
+            command = 'sync'
+            path = $RepoPath
+            mode = 'commit_push'
+            message = $Message
+            setUpstream = [bool]$SetUpstream
+            allowCredentialSetup = [bool]$AllowCredentialSetup
+            logPath = $LogPath
+        }
+        $result = Invoke-Worker -Payload $payload
+        return [pscustomobject]@{ Result = $result; LogPath = $LogPath; Log = (Read-Log -Path $LogPath) }
+    }
 
     Reset-GlobalGitConfig
     Assert-True ((Get-GitText -Repo $testRoot -Arguments @('config', '--file', $script:globalConfig, 'protocol.file.allow')) -eq 'always') 'Isolated global git configuration enables local submodule transport'
@@ -492,6 +513,75 @@ public class MockGitSyncGh {
     Assert-True (-not $r.Result.ok -and $r.Result.code -eq 'operation_in_progress' -and $r.Result.stage -eq 'verify' -and $r.Result.error -match 'merge is in progress') 'In-progress merge blocks manual commit'
     Assert-True ((Get-GitText -Repo $mergeCommitRepo.Work -Arguments @('rev-parse', 'HEAD')) -eq $mergeHead -and (Get-GitText -Repo $mergeCommitRepo.Work -Arguments @('diff', '--cached', '--name-only')) -eq '' -and -not [regex]::IsMatch($r.Log, '> git\.exe .*"add" "-A"')) 'Blocked merge commit stages and commits nothing'
     Remove-Item -LiteralPath (Join-Path $mergeGitDir 'MERGE_HEAD') -Force
+
+    # ------------------------------------------------------------------
+    # Commit & Push action: commit locally then push in one step.
+    # ------------------------------------------------------------------
+    Write-Host '--- Commit & Push tests ---'
+    $cpRepo = New-TestRepo -Label 'commit-push'
+    $cpRemoteHeadBefore = Get-GitText -Repo $cpRepo.Bare -Arguments @('rev-parse', 'refs/heads/main')
+    Write-RepoFile -Repo $cpRepo.Work -RelativePath 'readme.txt' -Content "commit-push edit`n"
+    Write-RepoFile -Repo $cpRepo.Work -RelativePath 'notes\new.txt' -Content "new`n"
+    $r = Invoke-CommitPush -RepoPath $cpRepo.Work -Message 'Commit and push'
+    Assert-True ($r.Result.ok -eq $true -and $r.Result.code -eq 'committed_pushed' -and $r.Result.committed -eq $true -and $r.Result.pushed -eq $true -and $r.Result.commit -and $r.Result.branch -eq 'main' -and $r.Result.__exit -eq 0) 'Commit & Push commits and pushes the current branch in one action'
+    Assert-True ((Get-GitText -Repo $cpRepo.Work -Arguments @('log', '-1', '--format=%s')) -eq 'Commit and push' -and (Get-GitText -Repo $cpRepo.Bare -Arguments @('rev-parse', 'refs/heads/main')) -ne $cpRemoteHeadBefore -and (Get-GitText -Repo $cpRepo.Work -Arguments @('status', '--porcelain')) -eq '') 'Commit & Push maps to the committed HEAD, remote branch and clean tree'
+    Assert-True ([regex]::IsMatch($r.Log, '> git\.exe .*"add" "-A"') -and [regex]::IsMatch($r.Log, '> git\.exe .*"commit" "-m" "Commit and push"') -and [regex]::IsMatch($r.Log, '> git\.exe .*"push" "--no-follow-tags"')) 'Commit & Push logs staging, commit and push commands'
+
+    $cpHeadBefore = Get-GitText -Repo $cpRepo.Work -Arguments @('rev-parse', 'HEAD')
+    $r = Invoke-CommitPush -RepoPath $cpRepo.Work -Message 'Nothing changed'
+    Assert-True ($r.Result.ok -eq $true -and $r.Result.code -eq 'pushed' -and $r.Result.committed -eq $false -and $r.Result.pushed -eq $false -and (Get-GitText -Repo $cpRepo.Work -Arguments @('rev-parse', 'HEAD')) -eq $cpHeadBefore) 'Commit & Push with nothing to commit still checks the push and leaves HEAD unchanged'
+
+    $cpEmpty = Invoke-CommitPush -RepoPath $cpRepo.Work -Message '   '
+    Assert-True (-not $cpEmpty.Result.ok -and $cpEmpty.Result.code -eq 'invalid_message' -and $cpEmpty.Result.stage -eq 'commit') 'Commit & Push rejects an empty commit message before committing or pushing'
+
+    $cpNoUpstream = New-TestRepo -Label 'commit-push-upstream'
+    Invoke-GitOk -Repo $cpNoUpstream.Work -Arguments @('checkout', '-q', '-b', 'feature')
+    Write-RepoFile -Repo $cpNoUpstream.Work -RelativePath 'feature.txt' -Content "feature`n"
+    $r = Invoke-CommitPush -RepoPath $cpNoUpstream.Work -Message 'Feature work'
+    Assert-True (-not $r.Result.ok -and $r.Result.code -eq 'missing_upstream' -and $r.Result.skipped -eq $true -and $r.Result.committed -eq $true -and $r.Result.commit) 'Commit & Push without upstream keeps the local commit and reports missing_upstream'
+    Assert-True ((Get-GitText -Repo $cpNoUpstream.Work -Arguments @('log', '-1', '--format=%s')) -eq 'Feature work' -and (Get-GitText -Repo $cpNoUpstream.Bare -Arguments @('for-each-ref', '--format=%(refname)', 'refs/heads/feature')) -eq '') 'Missing upstream leaves the commit local and creates no remote branch'
+
+    $cpNoUpstreamHead = Get-GitText -Repo $cpNoUpstream.Work -Arguments @('log', '-1', '--format=%H')
+    $cpRetryLog = Join-Path $testRoot 'logs\commit-push-retry.log'
+    $cpRetry = Invoke-Worker -Payload ([ordered]@{
+        command = 'sync'; mode = 'commit_push'; path = $cpNoUpstream.Work; message = 'Feature work'
+        setUpstream = $true; alreadyCommitted = $true; commit = $cpNoUpstreamHead; logPath = $cpRetryLog
+    })
+    Assert-True ($cpRetry.ok -eq $true -and $cpRetry.code -eq 'committed_pushed' -and $cpRetry.committed -eq $true -and $cpRetry.pushed -eq $true -and $cpRetry.newUpstream -eq $true -and $cpRetry.branch -eq 'feature' -and $cpRetry.commit -eq $cpNoUpstreamHead) 'Approved Commit & Push retry reuses the prior local commit instead of committing again'
+    $cpRetryText = Read-Log -Path $cpRetryLog
+    Assert-True ($cpRetryText.Contains('Commit already completed') -and -not [regex]::IsMatch($cpRetryText, '> git\.exe .*"(add|commit)"') -and [regex]::IsMatch($cpRetryText, '> git\.exe .*"push" ".*-u"')) 'Commit & Push retry skips staging and commit and only pushes -u'
+    Assert-True ((Get-GitText -Repo $cpNoUpstream.Work -Arguments @('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')) -eq 'origin/feature') 'Commit & Push with setUpstream creates origin tracking branch'
+
+    $cpBatchA = New-TestRepo -Label 'commit-push-batch-a'
+    $cpBatchB = New-TestRepo -Label 'commit-push-batch-b'
+    Write-RepoFile -Repo $cpBatchA.Work -RelativePath 'a.txt' -Content "a`n"
+    Write-RepoFile -Repo $cpBatchB.Work -RelativePath 'b.txt' -Content "b`n"
+    $cpBatchRemoteA = Get-GitText -Repo $cpBatchA.Bare -Arguments @('rev-parse', 'refs/heads/main')
+    $cpBatchRemoteB = Get-GitText -Repo $cpBatchB.Bare -Arguments @('rev-parse', 'refs/heads/main')
+    $script:logCounter++
+    $cpBatchLog = Join-Path $testRoot ("logs\commit-push-batch-{0}.log" -f $script:logCounter)
+    $cpBatch = Invoke-Worker -Payload ([ordered]@{
+        command = 'sync_batch'
+        items = @(
+            [ordered]@{ path = $cpBatchA.Work; mode = 'commit_push'; message = 'Batch commit push' },
+            [ordered]@{ path = $cpBatchB.Work; mode = 'commit_push'; message = 'Batch commit push' }
+        )
+        logPath = $cpBatchLog
+        progressPath = (Join-Path $testRoot 'commit-push-progress.jsonl')
+    })
+    $cpBatchResults = @($cpBatch.results)
+    Assert-True ($cpBatch.ok -eq $true -and $cpBatch.code -eq 'batch_complete' -and $cpBatchResults.Count -eq 2 -and $cpBatchResults[0].result.code -eq 'committed_pushed' -and $cpBatchResults[1].result.code -eq 'committed_pushed') 'Batch Commit & Push commits and pushes each selected repository with its message'
+    Assert-True ((Get-GitText -Repo $cpBatchA.Bare -Arguments @('rev-parse', 'refs/heads/main')) -ne $cpBatchRemoteA -and (Get-GitText -Repo $cpBatchB.Bare -Arguments @('rev-parse', 'refs/heads/main')) -ne $cpBatchRemoteB -and (Get-GitText -Repo $cpBatchA.Work -Arguments @('log', '-1', '--format=%s')) -eq 'Batch commit push' -and (Get-GitText -Repo $cpBatchB.Work -Arguments @('log', '-1', '--format=%s')) -eq 'Batch commit push') 'Batch Commit & Push propagates the commit message and updates both remotes'
+
+    $cpReject = New-TestRepo -Label 'commit-push-reject'
+    $cpAdmin = New-Clone -Repo $cpReject -Suffix 'admin'
+    Commit-RepoFile -Repo $cpAdmin -RelativePath 'remote.txt' -Content "remote`n" -Message 'remote advance'
+    Invoke-GitOk -Repo $cpAdmin -Arguments @('push', '-q', 'origin', 'main')
+    $cpRemoteRejectHead = Get-GitText -Repo $cpReject.Bare -Arguments @('rev-parse', 'refs/heads/main')
+    Write-RepoFile -Repo $cpReject.Work -RelativePath 'local.txt' -Content "local`n"
+    $r = Invoke-CommitPush -RepoPath $cpReject.Work -Message 'Local commit that cannot push'
+    Assert-True (-not $r.Result.ok -and $r.Result.code -eq 'push_failed' -and $r.Result.stage -eq 'push' -and $r.Result.committed -eq $true -and $r.Result.commit) 'Commit & Push reports push failure after a successful local commit'
+    Assert-True ((Get-GitText -Repo $cpReject.Work -Arguments @('log', '-1', '--format=%s')) -eq 'Local commit that cannot push' -and (Get-GitText -Repo $cpReject.Bare -Arguments @('rev-parse', 'refs/heads/main')) -eq $cpRemoteRejectHead) 'Rejected push keeps the local commit and leaves remote untouched'
 
     # ------------------------------------------------------------------
     # Preflight failures and single-sync skip behavior.
@@ -869,7 +959,11 @@ public class MockGitSyncGh {
     Assert-True ($moduleSource.Contains('FileSelect("D", start, "Select a Git repository folder")') -and $moduleSource.Contains('UA_GS_StartBatch(0, [picked], "Selected repository", true)') -and $moduleSource.Contains('UA_GS_StartBatch(0, paths, "All repositories", true)')) 'No-dialog actions start headless batches from a picked repository or saved repositories without opening status'
     Assert-True ($moduleSource.Contains('if job.HasOwnProp("headless") && job.headless {') -and $moduleSource.Contains('UA_GS_TrayTip(UA_GS_NotificationText(job))') -and $moduleSource.Contains('if job.failures') -and $moduleSource.Contains('MsgBox(lines, "Git Sync - " job.originLabel, 48)')) 'Headless batches notify through the tray and prompt only when a repository fails'
     Assert-True ($moduleSource.Contains('["Repository", "Branch", "Status", "Path", " " Chr(0x21BB), Chr(0x2713), Chr(0x2193), Chr(0x2191)]') -and $moduleSource.Contains('if hit.col = 2') -and $moduleSource.Contains('else if hit.col = 5') -and $moduleSource.Contains('else if hit.col = 6') -and $moduleSource.Contains('UA_GS_CommitSelected(ui, path)') -and $moduleSource.Contains('else if hit.col = 7') -and $moduleSource.Contains('else if hit.col = 8') -and $moduleSource.Contains('ui.lv.Add("", name, branchText, status, displayPath, iconFetch, iconCommit, iconPull, iconPush)') -and $moduleSource.Contains('UA_GS_RequestBranchPicker(ui, path)') -and $moduleSource.Contains('UA_GS_ShowBranchPicker(ui, path, branches, cached.current') -and $moduleSource.Contains('UA_GS_ResolvePendingBranchPicker(ui, key)') -and -not $moduleSource.Contains('ui.branchDdl') -and $moduleSource.Contains('UA_GS_RowClick(ui, ctrl, info)') -and $moduleSource.Contains('UA_GS_RowContextMenu(ui, ctrl, item, isRight, x, y)') -and $moduleSource.Contains('UA_GS_Resize(ui, minMax, w, h)') -and $moduleSource.Contains('UA_GS_StartSingle(path, ui, "fetch")') -and $moduleSource.Contains('UA_GS_StartSingle(path, ui, "pull")') -and $moduleSource.Contains('UA_GS_StartSingle(path, ui, "push")')) 'Status dialog exposes repository-first columns with row fetch/commit/pull/push icons at the end, branch-column picker dialog, context menu, and resize handler'
-    Assert-True ($moduleSource.Contains('ui.commitSelected := g.Add("Button"') -and $moduleSource.Contains('UA_GS_CommitSelected(ui)') -and $moduleSource.Contains('UA_GS_StartWorker("commit", data, "commit")') -and $workerSource.Contains("command -eq 'commit'") -and $workerSource.Contains('Invoke-RepositoryCommit')) 'Status dialog exposes a Commit button wired to the manual commit worker'
+    Assert-True ($moduleSource.Contains('ui.commitPush := g.Add("Button"') -and $moduleSource.Contains('UA_GS_CommitPushSelected(ui)') -and $moduleSource.Contains('UA_GS_StartCommitPush(ui, paths, message)') -and $moduleSource.Contains('mode = "commit_push"') -and $moduleSource.Contains('UA_GS_SyncAction(ui)') -and -not $moduleSource.Contains('ui.syncSelected := g.Add("Button"') -and -not $moduleSource.Contains('ui.commitSelected := g.Add("Button"') -and -not $moduleSource.Contains('ui.close := g.Add("Button"') -and $workerSource.Contains("mode -eq 'commit_push'") -and $workerSource.Contains('Invoke-RepositoryCommitPush')) 'Status dialog streamlines buttons to a dual sync button and Commit & Push action'
+    Assert-True ($moduleSource.Contains('ui.syncAll.Text := hasSelection ? "Sync selected" : "Sync all"') -and $moduleSource.Contains('ui.commitPush.Enabled := !busy && hasSelection') -and -not $moduleSource.Contains('ui.commitSelected.Enabled')) 'Sync button has dual selection behavior and Commit & Push requires selection'
+    Assert-True ($moduleSource.Contains('ui.intro := g.Add("Text", "xm w920 h22"') -and $moduleSource.Contains('Row icons:') -and $moduleSource.Contains('introH := 22') -and $moduleSource.Contains('ui.intro.Move(mX, topY, contentW, introH)')) 'Status dialog header is concise and reserved in the resize layout'
+    Assert-True (-not $moduleSource.Contains('ui.currentLine') -and -not $moduleSource.Contains('UA_GS_UpdateCurrentLine') -and -not $moduleSource.Contains('Current Explorer repository') -and -not $moduleSource.Contains('Checking repository status...')) 'Status dialog omits the current Explorer repository line and idle checking message'
+    Assert-True ($moduleSource.Contains('ui.addFolder := g.Add("Button", "xm y+10 w110"') -and $moduleSource.Contains('ui.remove := g.Add("Button", "x+7 yp w130"') -and $moduleSource.Contains('ui.refresh := g.Add("Button", "x+7 yp w85"') -and $moduleSource.Contains('ui.logs := g.Add("Button", "x+7 yp w95"') -and $moduleSource.Contains('ui.syncAll := g.Add("Button", "x+7 yp w125"') -and $moduleSource.Contains('ui.commitPush := g.Add("Button", "x+7 yp w140"') -and $moduleSource.Contains('btnY := lvY + lvH + 10') -and $moduleSource.Contains('ui.addFolder.Move(mX, btnY)') -and $moduleSource.Contains('ui.commitPush.Move(mX + 580, btnY)')) 'Status dialog places all footer buttons in one row'
     $explorerSource = [IO.File]::ReadAllText((Join-Path $sourcePath 'Modules\explorerContextMenu.ahk'))
     Assert-True ($explorerSource.Contains('["11_GitSync", "Git Sync...", "git-sync"]') -and $explorerSource.Contains('["03_GitSync", "Git Sync...", "git-sync"]') -and $explorerSource.Contains('} else if action = "git-sync" {') -and $explorerSource.Contains('UA_GS_SyncFolders(paths)')) 'Explorer context menu exposes Git Sync for selected folders and folder background'
     $bridgeSource = [IO.File]::ReadAllText((Join-Path $sourcePath 'ExplorerShellBridge.ahk'))
@@ -985,6 +1079,10 @@ UA_GS_TestRun() {
         UA_GS_Assert(UA_GS_ResultLine("C:\x\repo", Map("ok", true, "code", "pushed", "repo", "repo", "pushed", false)) = "repo: Pushed (up to date)", "Push no-op reports up to date")
         UA_GS_Assert(UA_GS_ResultLine("C:\x\repo", Map("ok", true, "repo", "repo", "pulled", true, "submodules", true, "pushed", true)) = "repo: Synced (pulled, submodules updated, pushed)", "Successful sync lists all completed steps")
         UA_GS_Assert(UA_GS_ResultLine("C:\x\repo", Map("ok", true, "repo", "repo", "pushed", true, "newUpstream", true, "branch", "feature")) = "repo: Synced (pushed -u origin/feature)", "New upstream success names the pushed branch")
+        UA_GS_Assert(UA_GS_ResultLine("C:\x\repo", Map("ok", true, "repo", "repo", "code", "committed_pushed", "commit", "abc1234", "branch", "main", "pushed", true)) = "repo: Committed & pushed (abc1234)", "Commit & Push result line reports the commit hash and push")
+        UA_GS_Assert(UA_GS_ResultLine("C:\x\repo", Map("ok", true, "repo", "repo", "code", "committed_pushed", "commit", "abc1234", "branch", "main", "pushed", false)) = "repo: Committed (abc1234) - nothing to push", "Commit & Push with up-to-date remote reports nothing to push")
+        UA_GS_Assert(UA_GS_ResultLine("C:\x\repo", Map("ok", false, "repo", "repo", "code", "push_failed", "committed", true, "commit", "abc1234", "error", "rejected")) = "repo: Committed abc1234 locally; push failed - rejected", "Commit & Push push failure notes the local commit")
+        UA_GS_Assert(UA_GS_ResultLine("C:\x\repo", Map("ok", false, "code", "cancelled_upstream", "committed", true, "commit", "abc1234")) = "repo: Skipped (no upstream; push declined) - committed abc1234 locally", "Commit & Push skipped upstream notes the local commit")
         UA_GS_Assert(UA_GS_ResultLine("C:\x\repo", Map("ok", false, "code", "missing_upstream")) = "repo: Skipped (no upstream)", "Missing upstream result is reported as skipped")
         UA_GS_Assert(UA_GS_ResultLine("C:\x\repo", Map("ok", false, "code", "cancelled_upstream")) = "repo: Skipped (no upstream; push declined)", "Declined new-branch push is reported as skipped")
         UA_GS_Assert(UA_GS_ResultLine("C:\x\repo", Map("ok", false, "code", "diverged", "error", "Line one`nLine two")) = "repo: Failed - Line one Line two", "Failure messages collapse newlines")
@@ -1004,6 +1102,8 @@ UA_GS_TestRun() {
         ; Headless batch summary and notification formatting.
         quietJob := {originLabel:"All repositories", successes:2, skipped:1, failures:0, logPath:"C:\Logs\sync.log"}
         UA_GS_Assert(UA_GS_SummaryText(quietJob) = "Git Sync All repositories: 2 synced, 1 skipped, 0 failed.", "Batch summary reports synced, skipped and failed counts")
+        cpJob := {originLabel:"Commit & Push", successes:2, skipped:0, failures:1, logPath:"C:\Logs\sync.log"}
+        UA_GS_Assert(UA_GS_SummaryText(cpJob) = "Git Sync Commit & Push: 2 succeeded, 0 skipped, 1 failed.", "Commit & Push summary uses succeeded wording")
         UA_GS_Assert(UA_GS_NotificationText(quietJob) = "Git Sync All repositories: 2 synced, 1 skipped, 0 failed. Log: C:\Logs\sync.log", "Tray notification includes concise counts and log path")
         detailJob := {originLabel:"All repositories", successes:1, skipped:0, failures:1, logPath:"C:\Logs\sync.log", results:[{path:"C:\Repos\Good", result:Map("ok", true, "repo", "Good")}, {path:"C:\Repos\Bad", result:Map("ok", false, "repo", "Bad", "code", "diverged", "error", "diverged")}]}
         detailText := UA_GS_DetailsText(detailJob)
