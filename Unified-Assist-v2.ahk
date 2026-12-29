@@ -7,6 +7,9 @@
 #Requires Autohotkey v2.0
 #Warn
 SendMode("Input")
+; Prevent AHK from injecting phantom LCtrl keystrokes to mask Win/Alt hotkeys,
+; which is the #1 cause of stuck Ctrl/Win modifiers across focus switches.
+A_MenuMaskKey := "vkE8"
 SetWorkingDir(A_ScriptDir)
 Global UA_StartupTick := A_TickCount
 ;#NoTrayIcon

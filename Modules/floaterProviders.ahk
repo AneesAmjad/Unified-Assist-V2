@@ -16,6 +16,7 @@
 ;=======================================================================
 global UA_FP_ExportWatch := Map()   ; folderLower -> baseline, pending and sequential batches
 global UA_FP_ExportTimer := false
+global UA_FP_ExportTimerInterval := 0
 global UA_FP_ExportScanBusy := false
 global UA_FP_SettingsGui := 0
 global UA_FP_SettingsList := 0
@@ -411,9 +412,9 @@ UA_FP_StartExportWatch() {
             ; Baseline immediately, not on the first delayed tick: changes
             ; just after saving a watch folder must not be swallowed.
             try {
-                started := A_TickCount
+                started := UA_Diag_NowMs()
                 snapshot := UA_FP_ExportSnapshot(folder, includeSubfolders, excludes)
-                UA_Diag_PerfRecord("Watched folder baseline (ms)", A_TickCount - started)
+                UA_Diag_PerfRecord("Watched folder baseline (ms)", UA_Diag_NowMs() - started)
                 UA_Diag_PerfRecord("Watched baseline entries (count)", snapshot.Count)
                 UA_FP_ExportWatch[key] := Map(
                     "known", snapshot,
@@ -431,18 +432,25 @@ UA_FP_StartExportWatch() {
         if !active.Has(key)
             UA_FP_ExportWatch.Delete(key)
     if active.Count {
-        if !UA_FP_ExportTimer {
-            UA_FP_ExportTimer := true
-            SetTimer(UA_FP_WatchTick, 1000)
-        }
+        UA_FP_SetWatchInterval(1000)
     } else
         UA_FP_StopExportWatch()
 }
 
+UA_FP_SetWatchInterval(intervalMs) {
+    global UA_FP_ExportTimer, UA_FP_ExportTimerInterval
+    if UA_FP_ExportTimer && UA_FP_ExportTimerInterval = intervalMs
+        return
+    UA_FP_ExportTimer := true
+    UA_FP_ExportTimerInterval := intervalMs
+    SetTimer(UA_FP_WatchTick, intervalMs)
+}
+
 UA_FP_StopExportWatch() {
-    global UA_FP_ExportTimer, UA_FP_ExportWatch
+    global UA_FP_ExportTimer, UA_FP_ExportTimerInterval, UA_FP_ExportWatch
     if UA_FP_ExportTimer {
         UA_FP_ExportTimer := false
+        UA_FP_ExportTimerInterval := 0
         SetTimer(UA_FP_WatchTick, 0)
     }
     ; An explicit disable/re-enable should establish a fresh baseline.
@@ -659,7 +667,7 @@ UA_FP_WatchDiagnostics() {
     summary := "Active folders: " monitored
         . " | Pending writes: " pendingCount
         . " | Batches published: " publishedCount
-        . (UA_FP_ExportTimer ? " | Checking every second" : " | Watcher stopped")
+        . (UA_FP_ExportTimer ? " | Checking every " Round(UA_FP_ExportTimerInterval / 1000) "s (adaptive)" : " | Watcher stopped")
     if lastError != ""
         summary .= "`nLast scan error: " lastError
     return summary
@@ -680,6 +688,7 @@ UA_FP_WatchTick() {
     if UA_FP_ExportScanBusy || !UA_ModuleEnabled("Floater")
         return
     UA_FP_ExportScanBusy := true
+    hasActiveWrites := false
     try {
         for folder in UA_FP_ExportFolders() {
             if !DirExist(folder)
@@ -688,11 +697,11 @@ UA_FP_WatchTick() {
             if !UA_FP_ExportWatch.Has(key) {
                 ; Folder became available after the watcher was configured.
                 try {
-                    started := A_TickCount
+                    started := UA_Diag_NowMs()
                     recursive := UA_FP_IncludeSubfolders(folder)
                     excludes := UA_FP_ExcludeMasks(folder)
                     snapshot := UA_FP_ExportSnapshot(folder, recursive, excludes)
-                    UA_Diag_PerfRecord("Watched folder baseline (ms)", A_TickCount - started)
+                    UA_Diag_PerfRecord("Watched folder baseline (ms)", UA_Diag_NowMs() - started)
                     UA_Diag_PerfRecord("Watched baseline entries (count)", snapshot.Count)
                     UA_FP_ExportWatch[key] := Map(
                         "known", snapshot, "includeSubfolders", recursive,
@@ -703,6 +712,7 @@ UA_FP_WatchTick() {
                 } catch as err {
                     UA_Diag_Record("Floater exports", "Baseline newly available folder", err)
                 }
+                hasActiveWrites := true
                 continue
             }
             state := UA_FP_ExportWatch[key]
@@ -710,18 +720,22 @@ UA_FP_WatchTick() {
             ; network paths may reject folder metadata reads despite listing
             ; new entries successfully.
             state["lastScan"] := A_TickCount
-            started := A_TickCount
+            started := UA_Diag_NowMs()
             try {
                 UA_FP_ScanExportFolder(folder, state)
                 state["lastError"] := ""
+                if state["pending"].Count || state.Get("ready", Map()).Count
+                    hasActiveWrites := true
             } catch as err {
                 state["lastError"] := err.Message
                 UA_Diag_Record("Floater exports", "Scan watched folder", err)
             } finally {
-                UA_Diag_PerfRecord("Watched folder scan (ms)", A_TickCount - started)
+                UA_Diag_PerfRecord("Watched folder scan (ms)", UA_Diag_NowMs() - started)
                 UA_Diag_PerfRecord("Watched folder entries (count)", state["known"].Count)
             }
         }
+        if UA_FP_ExportTimer && UA_ModuleEnabled("Floater")
+            UA_FP_SetWatchInterval(hasActiveWrites ? 1000 : 3000)
     } finally UA_FP_ExportScanBusy := false
 }
 
@@ -754,12 +768,14 @@ UA_FP_IsTempFile(name) {
 
 ; Map path -> {path, signature}. Entry identity, not modified-time order,
 ; detects a copied old file while avoiding replay of existing files.
-UA_FP_ExportSnapshot(folder, includeSubfolders := false, excludes := 0) {
+UA_FP_ExportSnapshot(folder, includeSubfolders := false, excludes := 0, known := 0) {
     if !(excludes is Array)
         excludes := UA_FP_ExcludeMasks(folder)
     excludeExpressions := UA_FP_CompileMasks(excludes)
+    useKnown := known is Map
+    recentCutoff := DateAdd(A_Now, -5, "Seconds")
     items := Map()
-    attributes := Buffer(36, 0)  ; reuse for all files in this scan
+    attributes := Buffer(36, 0)  ; reuse for files requiring sub-second metadata
     directories := [folder]
     while directories.Length {
         directory := directories.Pop()
@@ -773,25 +789,36 @@ UA_FP_ExportSnapshot(folder, includeSubfolders := false, excludes := 0) {
             if includeSubfolders && InStr(A_LoopFileAttrib, "D") && !InStr(A_LoopFileAttrib, "L")
                 directories.Push(A_LoopFileFullPath)
             try {
+                entryKey := StrLower(A_LoopFileFullPath)
                 if InStr(A_LoopFileAttrib, "D") {
                     ; Child-file writes change directory timestamps. Tracking
                     ; directory identity only avoids false shallow-watch alerts.
                     signature := A_LoopFileAttrib "|directory"
+                    coarse := signature
                 } else {
-                    ; Native FILETIME retains sub-second changes in same-sized
-                    ; files. Avoid the native metadata call for directories.
                     size := A_LoopFileSize
                     mtime := A_LoopFileTimeModified
                     ctime := A_LoopFileTimeCreated
-                    if DllCall("GetFileAttributesExW", "WStr", A_LoopFileFullPath,
-                        "Int", 0, "Ptr", attributes.Ptr, "Int") {
-                        mtime := NumGet(attributes, 20, "Int64")
-                        ctime := NumGet(attributes, 4, "Int64")
+                    coarse := A_LoopFileAttrib "|" size "|" mtime "|" ctime
+                    ; Reuse the cached sub-second signature when the file has
+                    ; not changed and is outside the 5s sub-second write window.
+                    if useKnown && known.Has(entryKey)
+                        && known[entryKey].Get("coarse", "") = coarse
+                        && mtime < recentCutoff {
+                        signature := known[entryKey]["signature"]
+                    } else {
+                        ; Native FILETIME retains sub-second changes in same-sized
+                        ; files. Avoid the native metadata call for directories.
+                        if DllCall("GetFileAttributesExW", "WStr", A_LoopFileFullPath,
+                            "Int", 0, "Ptr", attributes.Ptr, "Int") {
+                            mtime := NumGet(attributes, 20, "Int64")
+                            ctime := NumGet(attributes, 4, "Int64")
+                        }
+                        signature := A_LoopFileAttrib "|" size "|" mtime "|" ctime
                     }
-                    signature := A_LoopFileAttrib "|" size "|" mtime "|" ctime
                 }
-                items[StrLower(A_LoopFileFullPath)] := Map("path", A_LoopFileFullPath,
-                    "signature", signature)
+                items[entryKey] := Map("path", A_LoopFileFullPath,
+                    "signature", signature, "coarse", coarse)
                 ; Yield between large batches so wheel and keyboard hotkeys
                 ; can interrupt slow local/network folder enumeration.
                 if Mod(items.Count, 128) = 0
@@ -855,9 +882,10 @@ UA_FP_FlushWatch(folder, state, now := 0) {
 }
 
 UA_FP_ScanExportFolder(folder, state) {
+    known := state["known"]
     current := UA_FP_ExportSnapshot(folder, state.Get("includeSubfolders", false),
-        state.Get("excludes", UA_FP_ExcludeMasks(folder)))
-    known := state["known"], pending := state["pending"], ready := []
+        state.Get("excludes", UA_FP_ExcludeMasks(folder)), known)
+    pending := state["pending"], ready := []
     for key, entry in current {
         signature := entry["signature"]
         if known.Has(key) && known[key]["signature"] = signature {

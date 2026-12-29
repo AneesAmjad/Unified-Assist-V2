@@ -480,7 +480,6 @@ UA_GS_UpdateButtons(ui) {
     hasSelection := selectedCount > 0
     ui.syncAll.Text := hasSelection ? "Sync selected" : "Sync all"
     ui.syncAll.Enabled := !busy && (hasFavorites || hasSelection)
-    ui.commitPush.Enabled := !busy && hasSelection
 }
 
 UA_GS_SelectionChanged(ui) {
@@ -492,7 +491,7 @@ UA_GS_RowClick(ui, ctrl, info) {
     if !UA_GS_UiCurrent(ui)
         return
     hit := UA_GS_ListViewSubItem(ui.lv)
-    if hit.row < 1 || hit.col < 1 || hit.col > 8
+    if hit.row < 1 || hit.col < 1 || hit.col > 9
         return
     path := UA_GS_RowPath(ui, hit.row)
     if path = ""
@@ -507,6 +506,8 @@ UA_GS_RowClick(ui, ctrl, info) {
         UA_GS_StartSingle(path, ui, "pull")
     else if hit.col = 8
         UA_GS_StartSingle(path, ui, "push")
+    else if hit.col = 9
+        UA_GS_CommitPushSelected(ui, path)
 }
 
 UA_GS_RowDoubleClick(ui, ctrl, info) {
@@ -594,6 +595,7 @@ UA_GS_Render(ui) {
         iconCommit := Chr(0x2713)
         iconPull := Chr(0x2193)
         iconPush := Chr(0x2191)
+        iconCommitPush := Chr(0x2713) Chr(0x2191)
         for path in ui.favorites {
             key := UA_GS_PathKey(path)
             entry := ui.statuses.Get(key, 0)
@@ -614,7 +616,7 @@ UA_GS_Render(ui) {
             if ui.notes.Has(key)
                 status := ui.notes[key]
             branchText := branch != "" ? branch " " Chr(0x25BE) : ""
-            ui.lv.Add("", name, branchText, status, displayPath, iconFetch, iconCommit, iconPull, iconPush)
+            ui.lv.Add("", name, branchText, status, displayPath, iconFetch, iconCommit, iconPull, iconPush, iconCommitPush)
             ui.rowKeys.Push(key)
         }
         for index, key in ui.rowKeys {
@@ -908,8 +910,8 @@ UA_GS_Show(*) {
         branchPicker:0, commitDialog:0
     }
     UA_GS_Gui := ui
-    ui.intro := g.Add("Text", "xm w920 h22", "Row icons: " Chr(0x21BB) " Fetch, " Chr(0x2713) " Commit, " Chr(0x2193) " Pull, " Chr(0x2191) " Push. Click a branch to switch; right-click for more.")
-    ui.lv := g.Add("ListView", "xm y+8 w920 r13 Multi", ["Repository", "Branch", "Status", "Path", " " Chr(0x21BB), Chr(0x2713), Chr(0x2193), Chr(0x2191)])
+    ui.intro := g.Add("Text", "xm w920 h22", "Row icons: " Chr(0x21BB) " Fetch, " Chr(0x2713) " Commit, " Chr(0x2193) " Pull, " Chr(0x2191) " Push, " Chr(0x2713) Chr(0x2191) " Commit & Push. Click a branch to switch; right-click for more.")
+    ui.lv := g.Add("ListView", "xm y+8 w920 r13 Multi", ["Repository", "Branch", "Status", "Path", " " Chr(0x21BB), Chr(0x2713), Chr(0x2193), Chr(0x2191), Chr(0x2713) Chr(0x2191)])
     ui.lv.ModifyCol(1, 160)
     ui.lv.ModifyCol(2, 120)
     ui.lv.ModifyCol(3, 250)
@@ -918,12 +920,12 @@ UA_GS_Show(*) {
     ui.lv.ModifyCol(6, "28 Center")
     ui.lv.ModifyCol(7, "28 Center")
     ui.lv.ModifyCol(8, "28 Center")
+    ui.lv.ModifyCol(9, "36 Center")
     ui.addFolder := g.Add("Button", "xm y+10 w110", "Add folder...")
     ui.remove := g.Add("Button", "x+7 yp w130", "Remove selected")
     ui.refresh := g.Add("Button", "x+7 yp w85", "Refresh")
     ui.logs := g.Add("Button", "x+7 yp w95", "Open logs")
     ui.syncAll := g.Add("Button", "x+7 yp w125", "Sync all")
-    ui.commitPush := g.Add("Button", "x+7 yp w140", "Commit & Push...")
     ui.statusLine := g.Add("Text", "xm y+10 w920 h36", "")
     ui.lv.OnEvent("ItemSelect", (*) => UA_GS_SelectionChanged(ui))
     ui.lv.OnEvent("Click", (ctrl, info) => UA_GS_RowClick(ui, ctrl, info))
@@ -934,7 +936,6 @@ UA_GS_Show(*) {
     ui.refresh.OnEvent("Click", (*) => UA_GS_Refresh(ui, true))
     ui.logs.OnEvent("Click", UA_GS_OpenLogs)
     ui.syncAll.OnEvent("Click", (*) => UA_GS_SyncAction(ui))
-    ui.commitPush.OnEvent("Click", (*) => UA_GS_CommitPushSelected(ui))
     g.OnEvent("Size", (guiObj, minMax, w, h) => UA_GS_Resize(ui, minMax, w, h))
     g.OnEvent("Close", UA_GS_Close.Bind(ui))
     g.OnEvent("Escape", UA_GS_Close.Bind(ui))
@@ -967,10 +968,9 @@ UA_GS_Resize(ui, minMax, width, height) {
     ui.refresh.Move(mX + 254, btnY)
     ui.logs.Move(mX + 346, btnY)
     ui.syncAll.Move(mX + 448, btnY)
-    ui.commitPush.Move(mX + 580, btnY)
     ui.statusLine.Move(mX, btnY + buttonH + 10, contentW, statusH)
 
-    fixedW := 160 + 120 + 28 + 28 + 28 + 28 + 24
+    fixedW := 160 + 120 + 28 + 28 + 28 + 28 + 36 + 24
     remW := Max(contentW - fixedW, 200)
     statusColW := Round(remW * 0.62)
     pathColW := Max(remW - statusColW, 90)
@@ -1282,6 +1282,119 @@ UA_GS_OpenCommitDialog(ui, path, pushAfter) {
     UA_GS_ShowCommitDialog(ui, valid, pushAfter)
 }
 
+UA_GS_ShortFileName(relPath) {
+    relPath := Trim(StrReplace(relPath, "/", "\"), ' "')
+    if InStr(relPath, " -> ")
+        relPath := SubStr(relPath, InStr(relPath, " -> ") + 4)
+    SplitPath(relPath, &name)
+    return name != "" ? name : relPath
+}
+
+UA_GS_SuggestCommitMessage(paths, ui) {
+    if paths.Length > 1
+        return "Update changes across " paths.Length " repositories (" FormatTime(, "yyyy-MM-dd HH:mm") ")"
+    repoPath := paths[1]
+    key := UA_GS_PathKey(repoPath)
+    entry := IsObject(ui) ? ui.statuses.Get(key, 0) : 0
+    branch := IsObject(entry) ? entry.Get("branch", "") : ""
+    tmp := A_Temp "\UA-gs-suggest-" A_TickCount "-" Random(1000, 9999) ".txt"
+    output := ""
+    try {
+        RunWait(A_ComSpec ' /d /c git -C "' repoPath '" status --porcelain=v1 > "' tmp '" 2>NUL', , "Hide")
+        if FileExist(tmp)
+            output := FileRead(tmp, "UTF-8")
+    } catch {
+        output := ""
+    } finally {
+        try if FileExist(tmp)
+            FileDelete(tmp)
+    }
+    added := [], modified := [], deleted := [], renamed := [], dirs := Map()
+    for rawLine in StrSplit(output, "`n", "`r") {
+        if StrLen(rawLine) < 4
+            continue
+        code := SubStr(rawLine, 1, 2)
+        rel := Trim(SubStr(rawLine, 4), ' "')
+        if rel = ""
+            continue
+        ; Track top-level folder for compact summaries of larger changesets.
+        slashPos := InStr(rel, "/")
+        if slashPos
+            topDir := SubStr(rel, 1, slashPos - 1)
+        else
+            topDir := ""
+        if topDir != ""
+            dirs[topDir] := dirs.Get(topDir, 0) + 1
+        if code = "??" || InStr(code, "A")
+            added.Push(rel)
+        else if InStr(code, "R")
+            renamed.Push(rel)
+        else if InStr(code, "D")
+            deleted.Push(rel)
+        else
+            modified.Push(rel)
+    }
+    total := added.Length + modified.Length + deleted.Length + renamed.Length
+    if total = 0
+        return branch != "" ? "Update " branch : "Update repository"
+    if total = 1 {
+        if added.Length
+            return "Add " UA_GS_ShortFileName(added[1])
+        if deleted.Length
+            return "Delete " UA_GS_ShortFileName(deleted[1])
+        if renamed.Length {
+            parts := StrSplit(renamed[1], " -> ")
+            if parts.Length = 2
+                return "Rename " UA_GS_ShortFileName(parts[1]) " to " UA_GS_ShortFileName(parts[2])
+            return "Rename " UA_GS_ShortFileName(renamed[1])
+        }
+        return "Update " UA_GS_ShortFileName(modified[1])
+    }
+    if total <= 3 {
+        all := []
+        for f in modified
+            all.Push(UA_GS_ShortFileName(f))
+        for f in added
+            all.Push(UA_GS_ShortFileName(f))
+        for f in deleted
+            all.Push(UA_GS_ShortFileName(f))
+        for f in renamed
+            all.Push(UA_GS_ShortFileName(f))
+        verb := "Update"
+        if added.Length = total
+            verb := "Add"
+        else if deleted.Length = total
+            verb := "Delete"
+        else if renamed.Length = total
+            verb := "Rename"
+        joined := ""
+        for i, name in all
+            joined .= (i = 1 ? "" : ", ") name
+        return verb " " joined
+    }
+    ; 4+ files: summarize by action counts and optional dominant folder.
+    parts := []
+    if added.Length
+        parts.Push("add " added.Length)
+    if modified.Length
+        parts.Push("update " modified.Length)
+    if deleted.Length
+        parts.Push("delete " deleted.Length)
+    if renamed.Length
+        parts.Push("rename " renamed.Length)
+    summary := ""
+    for i, part in parts
+        summary .= (i = 1 ? "" : ", ") part
+    summary := StrUpper(SubStr(summary, 1, 1)) SubStr(summary, 2) " files"
+    if dirs.Count = 1 {
+        for dirName in dirs {
+            summary .= " in " dirName
+            break
+        }
+    }
+    return summary
+}
+
 UA_GS_ShowCommitDialog(ui, paths, pushAfter := false) {
     if !UA_GS_UiCurrent(ui)
         return
@@ -1294,16 +1407,19 @@ UA_GS_ShowCommitDialog(ui, paths, pushAfter := false) {
     ui.commitDialog := dlg
     Theme.ApplyWindow(dlg)
     dlg.MarginX := 14, dlg.MarginY := 12
-    if paths.Length = 1
-        header := "Repository: " UA_GS_ItemLabel(paths[1])
-    else
+    if paths.Length = 1 {
+        entry := ui.statuses.Get(UA_GS_PathKey(paths[1]), 0)
+        branch := IsObject(entry) ? entry.Get("branch", "") : ""
+        header := "Repository: " UA_GS_ItemLabel(paths[1]) (branch != "" ? " (" branch ")" : "")
+    } else
         header := "Repositories (" paths.Length "): " UA_GS_ItemLabel(paths[1]) ", " UA_GS_ItemLabel(paths[2]) (paths.Length > 2 ? ", ..." : "")
     dlg.Add("Text", "xm w420", header)
     if pushAfter
         dlg.Add("Text", "xm y+4 w420", "Stages all changes including untracked files, commits locally, then pushes the current branch without force.")
     else
         dlg.Add("Text", "xm y+4 w420", "Stages all changes including untracked files, then commits locally. Nothing is pushed.")
-    msgEdit := dlg.Add("Edit", "xm y+10 w420 r4 Multi WantReturn", "")
+    suggested := UA_GS_SuggestCommitMessage(paths, ui)
+    msgEdit := dlg.Add("Edit", "xm y+10 w420 r4 Multi WantReturn", suggested)
     ok := dlg.Add("Button", "xm y+10 w140 Default", actionLabel)
     cancel := dlg.Add("Button", "x+8 yp w100", "Cancel")
     ok.OnEvent("Click", (*) => UA_GS_ConfirmCommit(ui, dlg, msgEdit, paths, pushAfter))
@@ -1313,7 +1429,10 @@ UA_GS_ShowCommitDialog(ui, paths, pushAfter := false) {
     dlg.Show()
     Theme.ApplyControls(dlg)
     try WinActivate("ahk_id " dlg.Hwnd)
-    try msgEdit.Focus()
+    try {
+        msgEdit.Focus()
+        SendMessage(0x00B1, 0, -1, msgEdit.Hwnd) ; EM_SETSEL: select all so typing replaces immediately
+    }
 }
 
 UA_GS_CloseCommitDialog(ui, dlg) {

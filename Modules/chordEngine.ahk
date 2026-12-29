@@ -185,6 +185,7 @@ UA_Chord_Stop(*) {
         if session["hook"].InProgress
             session["hook"].Stop()
         UA_Chord_CloseGuide(session)
+        UA_WM_ClearStaleModifiers()
     }
 }
 

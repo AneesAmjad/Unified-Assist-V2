@@ -41,10 +41,8 @@ return
 }
 
 
-; On-demand recovery for a logical modifier that is not physically held.
-; Do not run continuously: third-party applications may intentionally send
-; their own modifier holds. The action is available from the shared catalog.
-UA_WM_RepairModifiers(*) {
+; Silent variant for safe cleanup after chord/session teardown.
+UA_WM_ClearStaleModifiers() {
     corrected := []
     for key in ["LWin", "RWin", "LAlt", "RAlt", "LCtrl", "RCtrl", "LShift", "RShift"] {
         if !GetKeyState(key, "P") && GetKeyState(key) {
@@ -52,6 +50,14 @@ UA_WM_RepairModifiers(*) {
             corrected.Push(key)
         }
     }
+    return corrected
+}
+
+; On-demand recovery for a logical modifier that is not physically held.
+; Do not run continuously: third-party applications may intentionally send
+; their own modifier holds. The action is available from the shared catalog.
+UA_WM_RepairModifiers(*) {
+    corrected := UA_WM_ClearStaleModifiers()
     message := corrected.Length ? "Released stale modifiers: " UA_WM_Join(corrected) : "No stale modifiers detected."
     if corrected.Length
         UA_WM_LogInput(message)

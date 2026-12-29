@@ -14,7 +14,22 @@ global UA_Diag_LastSave := 0
 global UA_Diag_LastNotice := 0
 global UA_Diag_Building := false
 global UA_Diag_Performance := Map()
+global UA_Diag_PerfResetTick := A_TickCount
 global UA_Diag_ExclusiveBusy := Map()
+
+; High-resolution monotonic clock in milliseconds (sub-millisecond precision)
+; for diagnostics snapshots without A_TickCount's ~15.6 ms step size.
+UA_Diag_NowMs() {
+    static freq := 0
+    if !freq {
+        f := 0
+        DllCall("kernel32\QueryPerformanceFrequency", "Int64*", &f)
+        freq := f ? f / 1000.0 : 1
+    }
+    count := 0
+    DllCall("kernel32\QueryPerformanceCounter", "Int64*", &count)
+    return count / freq
+}
 
 ; In-memory, bounded aggregate measurements. No filenames, paths or input
 ; contents are recorded, and measurement never writes to disk on hot paths.
@@ -23,12 +38,24 @@ UA_Diag_PerfRecord(name, elapsedMs) {
     if !IsNumber(elapsedMs)
         return
     if !UA_Diag_Performance.Has(name)
-        UA_Diag_Performance[name] := Map("count", 0, "total", 0, "max", 0, "last", 0)
+        UA_Diag_Performance[name] := Map("count", 0, "total", 0.0, "max", 0.0, "last", 0.0)
     entry := UA_Diag_Performance[name]
     entry["count"]++
     entry["total"] += elapsedMs
     entry["max"] := Max(entry["max"], elapsedMs)
     entry["last"] := elapsedMs
+}
+
+UA_Diag_FormatDuration(ms) {
+    totalSec := Max(0, Floor(ms / 1000))
+    hours := Floor(totalSec / 3600)
+    minutes := Floor(Mod(totalSec, 3600) / 60)
+    seconds := Mod(totalSec, 60)
+    if hours > 0
+        return hours "h " minutes "m " seconds "s"
+    if minutes > 0
+        return minutes "m " seconds "s"
+    return seconds "s"
 }
 
 UA_Diag_ProcessResources() {
@@ -41,8 +68,12 @@ UA_Diag_ProcessResources() {
         NumPut("UInt", size, counters)
         if DllCall("psapi\GetProcessMemoryInfo", "Ptr", process,
             "Ptr", counters, "UInt", size, "Int") {
+            peakWS := NumGet(counters, 8, "UPtr")
             workingSet := NumGet(counters, A_PtrSize = 8 ? 16 : 12, "UPtr")
-            output .= "Working set: " Round(workingSet / 1048576, 1) " MiB`n"
+            privateBytes := NumGet(counters, A_PtrSize = 8 ? 72 : 40, "UPtr")
+            output .= "Working set: " Round(workingSet / 1048576, 1) " MiB"
+                . " (peak " Round(peakWS / 1048576, 1) " MiB)"
+                . " | Private: " Round(privateBytes / 1048576, 1) " MiB`n"
         }
         gdi := DllCall("user32\GetGuiResources", "Ptr", process, "UInt", 0, "UInt")
         userObjects := DllCall("user32\GetGuiResources", "Ptr", process, "UInt", 1, "UInt")
@@ -54,27 +85,44 @@ UA_Diag_ProcessResources() {
 }
 
 UA_Diag_PerfReport() {
-    global UA_Diag_Performance
+    global UA_Diag_Performance, UA_Diag_PerfResetTick, UA_StartupTick
+    baseTick := IsSet(UA_StartupTick) ? UA_StartupTick : UA_Diag_PerfResetTick
+    uptimeMs := Max(0, A_TickCount - baseTick)
+    windowMs := Max(1, A_TickCount - UA_Diag_PerfResetTick)
+    windowMin := windowMs / 60000.0
     report := "Unified Assist runtime performance (current session)`n"
-        . UA_Diag_ProcessResources()
+        . "Uptime: " UA_Diag_FormatDuration(uptimeMs)
+    if UA_Diag_PerfResetTick > baseTick
+        report .= " (counters reset " UA_Diag_FormatDuration(windowMs) " ago)"
+    report .= "`n" . UA_Diag_ProcessResources()
     try {
         floaterRecovery := UA_Floater_TopmostDiagnostic()
         if floaterRecovery != ""
             report .= "Last Floater recovery: " floaterRecovery "`n"
     }
-    report .= "Operation | Calls | Avg | Max | Last`n"
+    report .= "Operation | Calls | Calls/min | Avg | Max | Last`n"
     if !UA_Diag_Performance.Count
         return report . "(No measurements yet)"
-    for name, entry in UA_Diag_Performance
-        report .= name " | " entry["count"] " | "
-            . Round(entry["total"] / entry["count"], 1) " | "
-            . entry["max"] " | " entry["last"] "`n"
+    for name, entry in UA_Diag_Performance {
+        rate := Round(entry["count"] / windowMin, 1)
+        avg := Round(entry["total"] / entry["count"], 2)
+        report .= name " | " entry["count"] " | " rate " | "
+            . avg " | " Round(entry["max"], 2) " | " Round(entry["last"], 2) "`n"
+    }
     return report
 }
 
 UA_Diag_CopyPerformance(*) {
     A_Clipboard := UA_Diag_PerfReport()
     ToolTip("Performance snapshot copied (this session).")
+    SetTimer(() => ToolTip(), -1800)
+}
+
+UA_Diag_ResetPerformance(*) {
+    global UA_Diag_Performance, UA_Diag_PerfResetTick
+    UA_Diag_Performance := Map()
+    UA_Diag_PerfResetTick := A_TickCount
+    ToolTip("Performance counters reset.")
     SetTimer(() => ToolTip(), -1800)
 }
 
@@ -212,6 +260,10 @@ UA_Diag_Hotkey(binding, hotkey) {
     } finally {
         if IsObject(token)
             UA_Diag_ExclusiveRelease(group, token)
+        ; Clear any modifier left logically down (without physical press) after
+        ; Win/Ctrl/Alt/Shift hotkeys trigger focus changes like Win+A Quick Note.
+        if RegExMatch(hotkey, "[#^!+]") && IsSet(UA_WM_ClearStaleModifiers)
+            SetTimer(UA_WM_ClearStaleModifiers, -60)
     }
 }
 
@@ -356,6 +408,7 @@ UA_Diag_Show(*) {
     g.Add("Button", "x+10 w145 h30", "Clear history").OnEvent("Click", UA_Diag_Clear)
     g.Add("Button", "x+10 w145 h30", "Close").OnEvent("Click", UA_Diag_Close)
     g.Add("Button", "xm y+9 w145 h28", "Copy performance").OnEvent("Click", UA_Diag_CopyPerformance)
+    g.Add("Button", "x+10 w145 h28", "Reset performance").OnEvent("Click", UA_Diag_ResetPerformance)
     UA_Diag_Building := false
     UA_Diag_Refresh()
     Theme.ApplyControls(g)

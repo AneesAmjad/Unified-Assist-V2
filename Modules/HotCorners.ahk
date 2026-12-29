@@ -37,7 +37,7 @@ UA_HC_Init() {
     global UA_HC_Config, UA_HC_State
     UA_HC_LoadConfig()
     if (!IsSet(UA_HC_State) || !IsObject(UA_HC_State))
-        UA_HC_State := Map("Current", "", "EnteredAt", 0, "Armed", true, "LastFire", 0)
+        UA_HC_State := Map("Current", "", "EnteredAt", 0, "Armed", true, "LastFire", 0, "LastX", "", "LastY", "")
     ; The module manager owns the on/off switch (Modules.ini) and may have
     ; applied a persisted disabled state before this init ran.
     if UA_ModuleEnabled("Hot Corners")
@@ -177,11 +177,13 @@ UA_HC_ApplySettings() {
     if UA_HC_Config["Enabled"]
         SetTimer(UA_HC_Poll, UA_HC_Config["settings"]["pollInterval"])
     if (!IsSet(UA_HC_State) || !IsObject(UA_HC_State))
-        UA_HC_State := Map("Current", "", "EnteredAt", 0, "Armed", true, "LastFire", 0)
+        UA_HC_State := Map("Current", "", "EnteredAt", 0, "Armed", true, "LastFire", 0, "LastX", "", "LastY", "")
     UA_HC_State["Current"] := ""
     UA_HC_State["EnteredAt"] := 0
     UA_HC_State["Armed"] := true
     UA_HC_State["LastFire"] := 0
+    UA_HC_State["LastX"] := ""
+    UA_HC_State["LastY"] := ""
 }
 
 UA_HC_Poll(*) {
@@ -192,6 +194,11 @@ UA_HC_Poll(*) {
 
     CoordMode("Mouse", "Screen")
     MouseGetPos(&UA_x, &UA_y)
+    if (UA_x = UA_HC_State["LastX"] && UA_y = UA_HC_State["LastY"]
+        && (UA_HC_State["Current"] = "" || !UA_HC_State["Armed"]))
+        return
+    UA_HC_State["LastX"] := UA_x
+    UA_HC_State["LastY"] := UA_y
     UA_monitor := UA_FL_MonitorFromPoint(UA_x, UA_y)
     UA_corner := UA_HC_GetCorner(UA_x, UA_y, UA_monitor)
     UA_zone := UA_HC_ZoneKey(UA_monitor, UA_corner)

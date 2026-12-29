@@ -166,6 +166,29 @@ function Invoke-Step {
     return Invoke-Tool -FilePath $script:GitExe -Arguments (@('-C', $script:RepoPath) + @($Arguments)) -TimeoutMs $TimeoutMs -AllowFailure:$AllowFailure
 }
 
+$script:GhAuthCachePath = Join-Path ([IO.Path]::GetTempPath()) 'UA-GitSync-gh-auth-ok.stamp'
+$script:GhAuthCacheTtlSeconds = 900
+
+function Test-GhAuthCacheValid {
+    if (-not [IO.File]::Exists($script:GhAuthCachePath)) { return $false }
+    try {
+        $age = ([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($script:GhAuthCachePath)).TotalSeconds
+        return ($age -ge 0 -and $age -lt $script:GhAuthCacheTtlSeconds)
+    } catch {
+        return $false
+    }
+}
+
+function Set-GhAuthCache([bool]$Valid) {
+    try {
+        if ($Valid) {
+            [IO.File]::WriteAllText($script:GhAuthCachePath, [DateTime]::UtcNow.ToString('o'))
+        } elseif ([IO.File]::Exists($script:GhAuthCachePath)) {
+            [IO.File]::Delete($script:GhAuthCachePath)
+        }
+    } catch { }
+}
+
 function Initialize-Tools([switch]$NeedGhAuth) {
     if (-not $script:GitExe) {
         $script:FailureCode = 'git_missing'
@@ -176,6 +199,13 @@ function Initialize-Tools([switch]$NeedGhAuth) {
             if ($script:GhAuthCode) {
                 Stop-WithFailure $script:GhAuthCode $script:GhAuthError 'gh_auth'
             }
+            $script:FailureCode = 'error'
+            return
+        }
+        if ((Test-GhAuthCacheValid) -and (Test-GhCredentialHelper)) {
+            $script:GhAuthChecked = $true
+            $script:GhAuthCode = ''
+            $script:GhAuthError = ''
             $script:FailureCode = 'error'
             return
         }
@@ -195,12 +225,14 @@ function Initialize-Tools([switch]$NeedGhAuth) {
         $check = Invoke-Tool -FilePath $script:GhExe -Arguments @('auth', 'status') -TimeoutMs 30000 -AllowFailure
         $script:GhAuthChecked = $true
         if ($check.Code -ne 0) {
+            Set-GhAuthCache $false
             $detail = ($check.Err + ' ' + $check.Out).Trim()
             if (-not $detail) { $detail = 'GitHub CLI reported no authenticated account.' }
             $script:GhAuthCode = 'gh_auth'
             $script:GhAuthError = 'GitHub CLI authentication check failed. Run gh auth login. ' + (Limit-Text $detail 500)
             Stop-WithFailure $script:GhAuthCode $script:GhAuthError 'gh_auth'
         }
+        Set-GhAuthCache $true
         $script:GhAuthCode = ''
         $script:GhAuthError = ''
     }
@@ -1016,8 +1048,8 @@ function Invoke-RepositorySync($Job) {
     $hasGitModules = [IO.File]::Exists((Join-Path $root '.gitmodules'))
 
     if ($upstream) {
-        $pullArgs = @('-c', 'pull.rebase=false', '-c', 'rebase.autoStash=false', '-c', 'merge.autoStash=false',
-            'pull', '--no-rebase', '--ff-only', '--no-autostash')
+        # Fetch already ran above; fast-forward locally without a second remote round-trip.
+        $pullArgs = @('-c', 'merge.autoStash=false', 'merge', '--ff-only', $upstream.Name)
         $pull = Invoke-Step $pullArgs 'diverged' 'pull' -AllowFailure -TimeoutMs $script:NetworkTimeoutMs
         if ($pull.Code -ne 0) {
             Stop-WithFailure 'diverged' ('Fast-forward pull failed; the branch may have diverged or another error occurred. No merge, rebase, reset, stash or force-push was attempted. ' + (Get-CommandDetail $pull)) 'pull'
@@ -1063,8 +1095,8 @@ function Invoke-RepositorySync($Job) {
         $remoteRef = 'refs/remotes/origin/' + $branch
         $hasRemote = Invoke-Git -Arguments @('rev-parse', '--verify', '--quiet', $remoteRef) -AllowFailure
         if ($hasRemote.Code -eq 0) {
-            $pullArgs = @('-c', 'pull.rebase=false', '-c', 'rebase.autoStash=false', '-c', 'merge.autoStash=false',
-                'pull', '--no-rebase', '--ff-only', '--no-autostash', 'origin', $branch)
+            # Fetch already ran above; fast-forward locally without a second remote round-trip.
+            $pullArgs = @('-c', 'merge.autoStash=false', 'merge', '--ff-only', ('origin/' + $branch))
             $pull = Invoke-Step $pullArgs 'diverged' 'pull' -AllowFailure -TimeoutMs $script:NetworkTimeoutMs
             if ($pull.Code -ne 0) {
                 Stop-WithFailure 'diverged' ('Fast-forward pull from origin/' + $branch + ' failed; the branch may have diverged. No merge, rebase, reset, stash or force-push was attempted. ' + (Get-CommandDetail $pull)) 'pull'

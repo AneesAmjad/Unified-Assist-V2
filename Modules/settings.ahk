@@ -127,6 +127,7 @@ UA_Settings_Define() {
     UA_ER_RegisterShortcuts()
     UA_Chain_RegisterShortcuts()
     UA_Settings_Add("action_chain_stop", "Action Chains", "Stop running action chain", "", "Global", UA_Chain_CancelAll, "$")
+    UA_Settings_Add("action_chains_settings", "Action Chains", "Configure action chains", "", "Global", UA_Chain_ShowEditor, "$")
     ; Override Windows' Win+A Quick Settings; do not wildcard the modifiers.
     UA_Settings_Add("capture", "Quick Capture Inbox", "Open Quick Note (Simple Capture)", "#a", "Global", (*) => UA_QuickCaptureInbox(), "$")
     UA_Settings_Add("scratchpad", "Quick Capture Inbox", "Show Scratchpad", "", "Global", (*) => UA_QN_ShowScratchpad())
@@ -137,6 +138,8 @@ UA_Settings_Define() {
     UA_Settings_Add("git_sync_current", "Git Sync", "Sync current repository", "", "Global", (*) => UA_GS_SyncCurrent(), "$")
     UA_Settings_Add("git_sync_all", "Git Sync", "Sync all saved repositories", "", "Global", (*) => UA_GS_SyncAllFavorites(), "$")
     UA_Settings_Add("git_sync_repo", "Git Sync", "Sync repository...", "", "Global", (*) => UA_GS_SyncRepository(), "$")
+    UA_Settings_Add("unified_settings", "", "Open Unified Assist Settings", "", "Global", (*) => UA_Settings_Show(), "$")
+    UA_Settings_Add("monitor_off", "Window Management", "Turn off monitor", "", "Global", (*) => UA_TurnOffMonitor(), "$")
     UA_Settings_Add("quickadd_native", "Quick Capture Inbox", "Open Obsidian QuickAdd chooser", "#c", "Global", (*) => UA_QA_OpenNativePicker(), "$")
     UA_Settings_Add("inbox", "Quick Capture Inbox", "Open today's inbox", "#!o", "Global", (*) => UA_OpenTodayInbox())
     UA_Settings_Add("triage_start", "File Triage Mode", "Start file triage", "#!j", "Global", (*) => UA_StartFileTriage())

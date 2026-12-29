@@ -76,6 +76,21 @@ UA_PiP_ValidateConfig(options) {
     return cfg
 }
 
+UA_PiP_BrowserList(list) {
+    exes := [], seen := Map()
+    for item in StrSplit(String(list), ";") {
+        exe := Trim(item, " " Chr(9) Chr(13))
+        if exe = ""
+            continue
+        key := StrLower(exe)
+        if !seen.Has(key) {
+            seen[key] := true
+            exes.Push(exe)
+        }
+    }
+    return exes
+}
+
 UA_PiP_ExeInList(exe, list) {
     if exe = ""
         return false
@@ -185,6 +200,11 @@ UA_PiP_IsPiP(hwnd, cfg := 0) {
     root := UA_PiP_Root(hwnd)
     if !DllCall("user32\IsWindowVisible", "Ptr", root, "Int")
         return false
+    try title := WinGetTitle("ahk_id " root)
+    catch
+        return false
+    if !UA_PiP_IsPiPTitle(title)
+        return false
     cloaked := 0
     try DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", root, "UInt", 14, "Int*", &cloaked, "UInt", 4)
     if cloaked
@@ -194,21 +214,24 @@ UA_PiP_IsPiP(hwnd, cfg := 0) {
         return false
     if !IsObject(cfg)
         cfg := UA_PiP_Config()
-    if !UA_PiP_ExeInList(exe, cfg["browsers"])
-        return false
-    try title := WinGetTitle("ahk_id " root)
-    catch
-        return false
-    return UA_PiP_IsPiPTitle(title)
+    return UA_PiP_ExeInList(exe, cfg["browsers"])
 }
 
 UA_PiP_FindAll(cfg := 0) {
     if !IsObject(cfg)
         cfg := UA_PiP_Config()
-    found := []
-    for hwnd in WinGetList()
-        if UA_PiP_IsPiP(hwnd, cfg)
-            found.Push(hwnd)
+    found := [], seen := Map()
+    for exe in UA_PiP_BrowserList(cfg["browsers"]) {
+        if !ProcessExist(exe)
+            continue
+        for hwnd in WinGetList("ahk_exe " exe) {
+            if seen.Has(hwnd)
+                continue
+            seen[hwnd] := true
+            if UA_PiP_IsPiP(hwnd, cfg)
+                found.Push(hwnd)
+        }
+    }
     return found
 }
 
@@ -379,11 +402,14 @@ UA_PiP_Sync() {
         return
     if GetKeyState("LButton", "P") || GetKeyState("MButton", "P") || GetKeyState("RButton", "P")
         return
+    pips := UA_PiP_FindAll(cfg)
+    if !pips.Length
+        return
     activeExe := ""
     try activeExe := WinGetProcessName("A")
     large := UA_PiP_ExeInList(activeExe, cfg["largeApps"])
     percent := large ? cfg["largePercent"] : cfg["smallPercent"]
-    for hwnd in UA_PiP_FindAll(cfg) {
+    for hwnd in pips {
         if UA_PiP_State.Saved.Has(hwnd)
             continue
         try {

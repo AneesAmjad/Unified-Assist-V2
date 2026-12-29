@@ -20,7 +20,8 @@ UA_Chord_UtilityDefaults() {
 ; Additional mnemonic defaults. Keep existing assignments and custom scopes intact.
 UA_Chord_ExpandedDefaults() {
     return Map(
-        "automation_pause", "A S", "calculator", "U C", "advanced_calc", "U A",
+        "automation_pause", "A S", "action_chains_settings", "A C", "monitor_off", "W O",
+        "calculator", "U C", "advanced_calc", "U A",
         "idle_mouse_toggle", "U I T", "idle_mouse_options", "U I S", "input_lock", "U L",
         "resource_monitor", "U R", "shelf_bubble", "F H B", "shelf_add", "F H A",
         "window_dock_clear", "W C", "tray_hide", "W H", "tray_restore", "W U",
@@ -40,7 +41,8 @@ UA_Chord_ExpandedDefaults() {
         "snippets_quick_add", "T J", "quickadd_native", "N O", "inbox", "N I",
         "notes_hide", "N H", "notes_show", "N V", "obsidian_open_vault", "N B V",
         "obsidian_open_last", "N B L", "quickadd_open_archive", "N B A", "github_quick_issue", "G I",
-        "github_issue_browser", "G B", "local_ai_settings", "I S", "local_ai_refresh_models", "I R",
+        "github_issue_browser", "G B", "git_sync", "G S", "git_sync_all", "G A",
+        "unified_settings", "U S", "local_ai_settings", "I S", "local_ai_refresh_models", "I R",
         "queue_cut", "C X", "queue_clear", "C R", "clipboard_append", "C A",
         "terminal", "Q T", "terminal_open", "Q W", "palette", "Q S",
         "pie_toggle", "Q P", "view_details", "F V D", "view_thumbnails", "F V T",
@@ -73,7 +75,7 @@ UA_Chord_DefaultConfig() {
         "text_spellcheck", "T S", "text_cleanup", "T C", "quick_lookup", "T D",
         "capture", "N Q", "scratchpad", "N S", "smart_rename", "F R",
         "extract_here", "F E", "archive", "F Z", "running_apps", "W R",
-        "queue_copy", "C C", "queue_paste", "C P"), "custom", Map(), "cleanupDefaultsVersion", 2, "utilityDefaultsVersion", 2, "expandedDefaultsVersion", 1, "scenarioDefaultsVersion", 1)
+        "queue_copy", "C C", "queue_paste", "C P"), "custom", Map(), "cleanupDefaultsVersion", 2, "utilityDefaultsVersion", 2, "expandedDefaultsVersion", 3, "scenarioDefaultsVersion", 1)
     for id, item in UA_Chord_DefaultScenarios()
         config["custom"][id] := UA_Item_Clone(item)
     for id, sequence in UA_Chord_CleanupDefaults()
@@ -140,9 +142,17 @@ UA_Chord_AddUtilityDefaults(config) {
 }
 
 UA_Chord_AddExpandedDefaults(config) {
-    if config.Get("expandedDefaultsVersion", 0) >= 1
+    expandedVersion := config.Get("expandedDefaultsVersion", 0)
+    if expandedVersion >= 3
         return false
     for id, sequence in UA_Chord_ExpandedDefaults() {
+        ; Version 2 added Git Sync / Settings; version 3 adds Action Chains / Monitor Off.
+        ; Do not restore earlier defaults a user may have removed.
+        if expandedVersion >= 2 && id != "action_chains_settings" && id != "monitor_off"
+            continue
+        if expandedVersion = 1 && id != "git_sync" && id != "git_sync_all" && id != "unified_settings"
+            && id != "action_chains_settings" && id != "monitor_off"
+            continue
         if config["chords"].Has(id)
             continue
         conflict := false
@@ -157,7 +167,7 @@ UA_Chord_AddExpandedDefaults(config) {
         if !conflict
             config["chords"][id] := sequence
     }
-    config["expandedDefaultsVersion"] := 1
+    config["expandedDefaultsVersion"] := 3
     return true
 }
 
