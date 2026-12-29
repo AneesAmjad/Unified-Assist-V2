@@ -61,10 +61,14 @@ UA_BC_RenameSelected(path) {
     destination := parent "\" next
     if FileExist(destination)
         throw Error("A file or folder with that name already exists.")
-    if DirExist(path)
+    isDir := DirExist(path)
+    if isDir
         DirMove(path, destination)
     else
         FileMove(path, destination)
+    batch := UA_FileUndo_Begin("Floater", "Rename selected item")
+    UA_FileUndo_Record(batch, "move", path, destination, isDir)
+    UA_FileUndo_Commit(batch)
     ; Keep this already-open bubble usable after the rename.
     for bubble in UA_FB_Bubbles
         for entry in bubble["items"]

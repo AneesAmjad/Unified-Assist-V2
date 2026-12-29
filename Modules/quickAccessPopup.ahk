@@ -26,6 +26,7 @@ UA_QAP_Init(ParentMenu := 0) {
     UA_QAP_Reload(false)
 
     UA_QAP_TrayMenu.Add("Open QAP", (*) => UA_QAP_Show("tray"))
+    UA_QAP_TrayMenu.Add("Toggle Context Panel", (*) => UA_QAP_PanelToggle())
     UA_QAP_TrayMenu.Add("Edit QAP", UA_QAP_ShowEditor)
     UA_QAP_TrayMenu.Add("Inspect Current Context", UA_Context_Inspect)
     UA_QAP_TrayMenu.Add("Reload Configuration", (*) => UA_QAP_Reload())
@@ -40,6 +41,7 @@ UA_QAP_Init(ParentMenu := 0) {
     if UA_ModuleEnabled("Quick Access Popup")
         UA_QAP_Enable()
     UA_QAP_RefreshProviderCache()
+    UA_QAP_PanelInit()
 }
 
 UA_QAP_Enable(*) {
@@ -52,6 +54,7 @@ UA_QAP_Enable(*) {
 UA_QAP_Disable(*) {
     global UA_QAP_ActiveMenu, UA_QAP_Editor, UA_LE_Sessions
     UA_QAP_UnregisterHotkeys()
+    UA_QAP_PanelShutdown()
     UA_QAP_ActiveMenu := 0
     if UA_LE_Sessions.Has("qap")
         UA_LE_Close(UA_LE_Sessions["qap"])
@@ -172,6 +175,7 @@ UA_QAP_Reload(Notify := true, *) {
         UA_QAP_RefreshProviderCache()
         if UA_ModuleEnabled("Quick Access Popup")
             UA_QAP_RegisterHotkeys()
+        UA_QAP_PanelRefresh()
         if Notify
             UA_QAP_Notify("QAP configuration reloaded.")
         return true

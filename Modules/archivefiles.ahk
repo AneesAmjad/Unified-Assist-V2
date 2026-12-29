@@ -1040,6 +1040,7 @@ UA_Archive_ApplyStage(plan, overwrite) {
     written := 0, overwritten := 0, skipped := 0
     typeConflicts := plan["typeConflicts"].Length
     failures := [], blockedDirs := plan["blockedDirs"].Clone()
+    batch := UA_FileUndo_Begin("Archive Files", "Extract here")
 
     for directoryPath in plan["directories"] {
         if UA_Archive_PathBlocked(directoryPath, blockedDirs)
@@ -1050,8 +1051,10 @@ UA_Archive_ApplyStage(plan, overwrite) {
                 typeConflicts++
                 continue
             }
-            if !DirExist(directoryPath)
+            if !DirExist(directoryPath) {
                 DirCreate(directoryPath)
+                UA_FileUndo_Record(batch, "mkdir", directoryPath)
+            }
         } catch as err {
             blockedDirs.Push(directoryPath)
             failures.Push("Folder " directoryPath ": " err.Message)
@@ -1083,14 +1086,21 @@ UA_Archive_ApplyStage(plan, overwrite) {
                 }
                 FileMove(entry["source"], destination, true)
                 overwritten++
+                ; The previous file is destroyed by the approved overwrite; the
+                ; undo engine must stop here rather than pretend to restore it.
+                UA_FileUndo_Record(batch, "overwrite", entry["source"], destination)
             } else {
                 FileMove(entry["source"], destination, false)
                 written++
+                ; Staging is temporary: undo recycles the published file instead
+                ; of moving it back into a deleted staging folder.
+                UA_FileUndo_Record(batch, "copy", entry["source"], destination, false)
             }
         } catch as err {
             failures.Push(destination ": " err.Message)
         }
     }
+    UA_FileUndo_Commit(batch)
     return Map("written", written, "overwritten", overwritten, "skipped", skipped,
         "typeConflicts", typeConflicts, "failures", failures)
 }
@@ -1154,8 +1164,12 @@ UA_Archive_CompleteExtraction(task, exitCode, allowPrompt := true) {
                     notes.Push("No files were published; the original archive was kept.")
             }
             message := notes.Length ? archive.name ": " UA_Archive_JoinLines(notes) : ""
-        } else
+        } else {
             task["recycleEligible"] := true
+            batch := UA_FileUndo_Begin("Archive Files", "Extract to folder")
+            UA_FileUndo_Record(batch, "copy", targetDir, targetDir, true)
+            UA_FileUndo_Commit(batch)
+        }
         return Map("ok", true, "message", message, "destination", targetDir)
     } catch as err {
         UA_Diag_Record("Archive Files", "Finalize extraction " archive.file, err)

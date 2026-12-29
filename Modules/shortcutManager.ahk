@@ -31,7 +31,8 @@ UA_Chord_ExpandedDefaults() {
         "folder_sizes", "F B S", "empty_folders", "F B E", "duplicate_files", "F B D",
         "folder_tree", "F B T", "folder_templates", "F B F", "advanced_file_selection", "F B A",
         "rename_simplify", "F N S", "rename_translate", "F N T", "rename_replace", "F N R",
-        "rename_csv", "F N C", "rename_undo", "F N U", "link_pick", "F L P",
+        "rename_csv", "F N C", "rename_undo", "F N U", "file_undo", "F U Z",
+        "file_undo_history", "F U H", "link_pick", "F L P",
         "link_paste", "F L A", "link_inspect", "F L I", "create_folder", "F M C",
         "move_folder", "F M M", "advanced_transfer", "F M T", "unpack_folder", "F M U",
         "simplify_structure", "F M S", "extract_folder", "F X E", "split_file", "F X S",
@@ -143,15 +144,19 @@ UA_Chord_AddUtilityDefaults(config) {
 
 UA_Chord_AddExpandedDefaults(config) {
     expandedVersion := config.Get("expandedDefaultsVersion", 0)
-    if expandedVersion >= 3
+    if expandedVersion >= 4
         return false
     for id, sequence in UA_Chord_ExpandedDefaults() {
-        ; Version 2 added Git Sync / Settings; version 3 adds Action Chains / Monitor Off.
-        ; Do not restore earlier defaults a user may have removed.
+        ; Version 2 added Git Sync / Settings; version 3 adds Action Chains / Monitor Off;
+        ; version 4 adds File Undo. Do not restore earlier defaults a user may have removed.
+        if expandedVersion >= 3 && id != "file_undo" && id != "file_undo_history"
+            continue
         if expandedVersion >= 2 && id != "action_chains_settings" && id != "monitor_off"
+            && id != "file_undo" && id != "file_undo_history"
             continue
         if expandedVersion = 1 && id != "git_sync" && id != "git_sync_all" && id != "unified_settings"
             && id != "action_chains_settings" && id != "monitor_off"
+            && id != "file_undo" && id != "file_undo_history"
             continue
         if config["chords"].Has(id)
             continue
@@ -167,7 +172,7 @@ UA_Chord_AddExpandedDefaults(config) {
         if !conflict
             config["chords"][id] := sequence
     }
-    config["expandedDefaultsVersion"] := 3
+    config["expandedDefaultsVersion"] := 4
     return true
 }
 

@@ -77,16 +77,25 @@ UA_UnpackFolderApply(plan) {
             throw Error("Destination appeared after preview: " move["destination"])
 
     moved := 0
+    batch := UA_FileUndo_Begin("Folder Management", "Unpack Folder")
     for move in plan["moves"] {
         if move["directory"]
             DirMove(move["source"], move["destination"])
         else
             FileMove(move["source"], move["destination"], false)
         moved++
+        UA_FileUndo_Record(batch, "move", move["source"], move["destination"], move["directory"])
     }
     ; Never recurse-delete the source. An unexpected remaining child or
     ; inaccessible file causes this to fail, preserving the source folder.
-    DirDelete(plan["source"])
+    try DirDelete(plan["source"])
+    catch as err {
+        ; The moves already happened; keep them undoable even without the rmdir.
+        UA_FileUndo_Commit(batch)
+        throw err
+    }
+    UA_FileUndo_Record(batch, "rmdir", plan["source"])
+    UA_FileUndo_Commit(batch)
     return moved
 }
 
@@ -185,10 +194,18 @@ UA_SimplifyFolderApply(plan) {
     if !IsObject(current) || StrLower(current["child"]) != StrLower(plan["child"])
         || StrLower(current["destination"]) != StrLower(plan["destination"])
         throw Error("Folder contents changed after preview: " plan["source"])
+    batch := UA_FileUndo_Begin("Folder Management", "Simplify Structure")
     DirMove(current["child"], current["destination"])
+    UA_FileUndo_Record(batch, "move", current["child"], current["destination"], true)
     ; Nonrecursive removal. If it fails, preserve any unexpected remaining
     ; content and leave a harmless empty wrapper behind.
-    DirDelete(current["source"])
+    try DirDelete(current["source"])
+    catch as err {
+        UA_FileUndo_Commit(batch)
+        throw err
+    }
+    UA_FileUndo_Record(batch, "rmdir", current["source"])
+    UA_FileUndo_Commit(batch)
     return true
 }
 
@@ -459,19 +476,33 @@ UA_FlattenFolderApply(plan) {
     UA_Flatten_AssertUnchanged(plan)
     ; The root is never deleted. Move files without overwriting any destination.
     moved := 0
+    batch := UA_FileUndo_Begin("Folder Management", "Flatten Folders")
     for entry in plan["moves"] {
         SplitPath(entry["destination"], , &parent)
-        DirCreate(parent)
+        if !DirExist(parent) {
+            DirCreate(parent)
+            UA_FileUndo_Record(batch, "mkdir", parent)
+        }
         FileMove(entry["source"], entry["destination"], false)
         moved++
+        UA_FileUndo_Record(batch, "move", entry["source"], entry["destination"], false)
     }
-    for entry in plan["empty"]
+    for entry in plan["empty"] {
+        if DirExist(entry["destination"])
+            continue
         DirCreate(entry["destination"])
+        UA_FileUndo_Record(batch, "mkdir", entry["destination"])
+    }
     for path in plan["directories"] {
         ; Delete only when empty. New destination folders may intentionally reuse
         ; a source name; those are preserved instead of recursively deleted.
+        if !DirExist(path)
+            continue
         try DirDelete(path)
+        if !DirExist(path)
+            UA_FileUndo_Record(batch, "rmdir", path)
     }
+    UA_FileUndo_Commit(batch)
     return moved
 }
 
@@ -779,8 +810,11 @@ UA_FolderMove_Plan(paths, destinationDir, requireDestination := true) {
     return plans
 }
 
-UA_FolderMove_Apply(plans, title, quiet := false) {
+UA_FolderMove_Apply(plans, title, quiet := false, createdFolder := "") {
     succeeded := 0, failed := []
+    batch := UA_FileUndo_Begin("Folder Management", title)
+    if createdFolder != ""
+        UA_FileUndo_Record(batch, "mkdir", createdFolder)
     for item in plans {
         try {
             UA_FM_AssertTree(item["source"])
@@ -795,11 +829,13 @@ UA_FolderMove_Apply(plans, title, quiet := false) {
             else
                 FileMove(item["source"], item["destination"], false)
             succeeded++
+            UA_FileUndo_Record(batch, "move", item["source"], item["destination"], item["directory"])
         } catch as err {
             failed.Push(item["source"] ": " err.Message)
             UA_Diag_Record("Folder Management", title " " item["source"], err)
         }
     }
+    UA_FileUndo_Commit(batch)
     if quiet
         return Map("ok", !failed.Length, "succeeded", succeeded, "failed", failed)
     if WinActive("ahk_class CabinetWClass")
@@ -864,7 +900,7 @@ UA_createAndMove(selectedOverride := 0) {
         MsgBox("Could not create folder: " err.Message, "Create New Folder", 48)
         return
     }
-    UA_FolderMove_Apply(plans, "Create Folder & Move")
+    UA_FolderMove_Apply(plans, "Create Folder & Move", false, newFolder)
 }
 
 UA_moveToExistingFolder(selectedOverride := 0) {

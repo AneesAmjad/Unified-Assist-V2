@@ -354,3 +354,45 @@ errors, delays, cancellation, output handoff, recursion/duplicate/depth guards
 and identity helpers). GUI rendering, drag-and-drop hit testing, real shortcut
 and chord dispatch, focus restoration, clipboard integration and cancellation
 during blocking actions require manual Windows smoke testing.
+
+## QAP context panel
+
+`Modules/qapPanel.ahk` adds an always-visible, non-activating panel owned by
+the Quick Access Popup module. It renders one QAP menu — the context-aware
+Default menu or any named menu — as buttons or a list, filtered against the
+current foreground window. It is a presentation surface, not a second action
+registry: content, `when` rules, providers and editing remain QAP's, through
+`UA_QAP_MenuById`, `UA_Context_Matches`, `UA_QAP_GetProviderItems`,
+`UA_QAP_BuildMenu` and the shared item dispatcher.
+
+- **Open/close:** Tray > Quick Access Popup > Toggle Context Panel, or the
+  `qap_panel` binding in Settings > Shortcuts (unassigned by default). The
+  header × hides it. Visibility, source menu, layout and position persist in
+  `Documents\UnifiedAssist\QAPPanel.json` (schema version 1), separate from
+  QAP.json so panel writes never conflict with the QAP editor's stale-save
+  checks. Disabling the QAP module destroys the panel.
+- **Context refresh:** the existing provider-engine foreground hook
+  (`EVENT_SYSTEM_FOREGROUND`) triggers a coalesced rebuild on app switches;
+  QAP configuration reloads also rebuild it. When a Unified Assist window
+  takes focus, the last external app is kept via the provider MRU list. The
+  panel never activates itself (`WS_EX_NOACTIVATE`), so `send`/`shortcut`
+  items still reach the app you are working in; dispatch reuses the captured
+  context and its HWND/PID validation.
+- **Per-context customization:** use the existing QAP editor and its visual
+  context rules. Items whose `when` rules fail for the active app are omitted;
+  unavailable `ua_action` entries render disabled with the reason as tooltip.
+- **Hybrid submenu rule:** a submenu whose visible children are all executable
+  leaves (at most six) is inlined as a labelled group; larger or nested
+  submenus stay one button that opens the native QAP submenu. Providers expand
+  through the normal QAP provider path; small labelled providers become
+  groups, large ones a submenu button. A `maxRows` cap (default 12, range
+  3–40) truncates whole rows and appends a More… button opening the full
+  native menu for the captured context.
+- **Layout:** right-click the panel for the source-menu picker, grid/list
+  switch, Edit QAP and Reset position. Drag by the header; positions clamp to
+  the monitor work area and are remembered.
+
+Isolated coverage lives in `tests/QapPanel.Tests.ahk` (config validation and
+fallbacks, menu resolution, rule filtering, the hybrid submenu/provider rules,
+row cap and clamping). Panel rendering, dragging, focus behavior and native
+submenu popups require manual Windows smoke testing.

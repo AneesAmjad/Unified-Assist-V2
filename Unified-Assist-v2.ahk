@@ -78,6 +78,7 @@ SetTitleMatchMode(2)
 #Include Modules\launcherEditor.ahk
 #Include Modules\actionPalette.ahk
 #Include Modules\quickAccessPopup.ahk
+#Include Modules\qapPanel.ahk
 #Include Modules\minimizeToTray.ahk
 #Include Modules\clipboardQueue.ahk
 #Include Modules\fileTriageMode.ahk
@@ -95,6 +96,7 @@ SetTitleMatchMode(2)
 #Include Modules\treeView.ahk
 #Include Modules\shelf.ahk
 #Include Modules\ShelfDragDrop.ahk
+#Include Modules\fileUndo.ahk
 #Include Modules\textSnippets.ahk
 #Include Modules\textActions.ahk
 #Include Modules\nativeSpellcheck.ahk
@@ -265,6 +267,8 @@ UA_MM_Register("Quick Capture Inbox", true, 0, UA_HideQuickNotes)
 UA_MM_AddMenuItem("Quick Capture destination...", UA_QC_SettingsShow)
 UA_MM_Register("Tree View")
 UA_MM_Register("Shelf", true, UA_Shelf_Init, UA_Shelf_Hide)
+UA_MM_Register("File Undo", true, UA_FileUndo_Init, UA_FileUndo_Hide)
+UA_MM_AddMenuItem("File operation history...", (*) => UA_FileUndo_Show())
 UA_MM_Register("Text Snippets", true, UA_TS_Enable, UA_TS_Disable)
 UA_MM_AddMenuItem("Edit text snippets...", UA_TS_Show)
 UA_MM_Register("Text Actions")
@@ -304,6 +308,7 @@ UA_MM_MapActions("Action Palette", "action_palette")
 UA_MM_MapActions("Quick Access Popup", "quick_access_popup")
 UA_MM_MapActions("Pie Launcher", "pie_launcher")
 UA_MM_MapActions("Shelf", "open_shelf", "shelf_show", "shelf_bubble", "shelf_add")
+UA_MM_MapActions("File Undo", "file_undo", "file_undo_history")
 UA_MM_MapActions("Text Snippets", "text_snippets")
 UA_MM_MapActions("Text Actions", "text_actions", "text_upper", "text_lower", "text_title", "text_sentence", "text_whitespace",
     "text_markdown_inline", "text_markdown_code", "text_markdown_list", "text_saved_corrections", "text_spellcheck", "text_screen_spellcheck")
@@ -324,6 +329,7 @@ UA_Pie_LoadConfig()
 UA_Pie_Init()
 UA_HC_Init()
 UA_Shelf_Init()
+UA_FileUndo_Init()
 UA_TS_Init()
 UA_IL_Init()
 UA_Idle_Init()

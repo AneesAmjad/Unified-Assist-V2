@@ -7,6 +7,7 @@ global UA_Shelf_Status := 0
 global UA_Shelf_SavedItems := []
 global UA_Shelf_LoadError := ""
 global UA_Shelf_Search := 0
+global UA_Shelf_TypeFilter := 0
 global UA_Shelf_PinnedOnly := 0
 global UA_Shelf_Restore := 0
 global UA_Shelf_Topmost := 0
@@ -43,6 +44,7 @@ UA_Shelf_Show(*) {
     global UA_Shelf_BtnAdd, UA_Shelf_BtnDuplicate, UA_Shelf_BtnRemove, UA_Shelf_BtnPin
     global UA_Shelf_Search, UA_Shelf_PinnedOnly, UA_Shelf_Restore, UA_Shelf_Topmost, UA_Shelf_Options
     global UA_Shelf_DrawerButtons, UA_Shelf_DrawerOverflow, UA_Shelf_DrawerEdit, UA_Shelf_ShowMissing
+    global UA_Shelf_TypeFilter
     if IsObject(UA_Shelf_Gui) && WinExist("ahk_id " UA_Shelf_Gui.Hwnd) {
         UA_Shelf_Status.Text := "Loading Shelf items..."
         UA_Shelf_Gui.Show()
@@ -59,8 +61,11 @@ UA_Shelf_Show(*) {
     Theme.ApplyWindow(UA_Shelf_Gui)
     UA_Shelf_Gui.SetFont("s10", "Segoe UI")
     UA_Shelf_Gui.Add("Text", "x10 y16 w54", "Search")
-    UA_Shelf_Search := UA_Shelf_Gui.Add("Edit", "x70 y10 w610 h28 c" Theme.Get("TextPrimary") " Background" Theme.Get("Input"))
+    UA_Shelf_Search := UA_Shelf_Gui.Add("Edit", "x70 y10 w476 h28 c" Theme.Get("TextPrimary") " Background" Theme.Get("Input"))
     UA_Shelf_Search.OnEvent("Change", UA_Shelf_Populate)
+    UA_Shelf_TypeFilter := UA_Shelf_Gui.Add("DropDownList", "x564 y10 w120", ["All", "File", "Folder", "Text"])
+    UA_Shelf_TypeFilter.Choose(1)
+    UA_Shelf_TypeFilter.OnEvent("Change", UA_Shelf_Populate)
     UA_Shelf_DrawerEdit := UA_Shelf_Gui.AddButton("x694 y10 w76 h27", "Drawers...")
     UA_Shelf_DrawerEdit.OnEvent("Click", UA_Shelf_ManageDrawers)
     UA_Shelf_Gui.AddText("x10 y82 w55", "DRAWERS")
@@ -87,7 +92,7 @@ UA_Shelf_Show(*) {
     UA_Shelf_Gui.Opt(UA_Shelf_Options["alwaysOnTop"] ? "+AlwaysOnTop" : "-AlwaysOnTop")
     ; Keep row order under our control: pinned-first and filtered rows have a
     ; separate map back to the underlying items.
-    UA_Shelf_List := UA_Shelf_Gui.Add("ListView", "x10 y118 w760 h302 Multi AltSubmit NoSortHdr", ["Pin", "Name / Text", "Location", "Type"])
+    UA_Shelf_List := UA_Shelf_Gui.Add("ListView", "x10 y118 w760 h302 Multi AltSubmit NoSortHdr", ["Pin", "Type", "Name / Text", "Location"])
     UA_Shelf_ListHwnd := UA_Shelf_List.Hwnd
     UA_Shelf_List.OnEvent("DoubleClick", UA_Shelf_ListDblClick)
     UA_Shelf_List.OnEvent("ContextMenu", UA_Shelf_ListContext)
@@ -118,12 +123,13 @@ UA_Shelf_Hide(*) {
 UA_Shelf_GuiClose(*) => UA_Shelf_Hide()
 
 UA_Shelf_GuiSize(GuiObj, MinMax, Width, Height) {
-    global UA_Shelf_List, UA_Shelf_Status, UA_Shelf_Search
+    global UA_Shelf_List, UA_Shelf_Status, UA_Shelf_Search, UA_Shelf_TypeFilter
     global UA_Shelf_BtnAdd, UA_Shelf_BtnDuplicate, UA_Shelf_BtnRemove, UA_Shelf_BtnPin, UA_Shelf_DrawerEdit
     if (MinMax = -1 || !IsObject(UA_Shelf_List))
         return
     listH := Max(120, Height - 214), buttonY := Height - 76, statusY := Height - 36
-    UA_Shelf_Search.Move(,, Max(200, Width - 174))
+    UA_Shelf_Search.Move(,, Max(200, Width - 304))
+    UA_Shelf_TypeFilter.Move(Width - 216, 10)
     UA_Shelf_DrawerEdit.Move(Width - 86, 10)
     UA_Shelf_RefreshDrawerOptions(Width)
     UA_Shelf_List.Move(,, Width - 20, listH)
@@ -134,12 +140,13 @@ UA_Shelf_GuiSize(GuiObj, MinMax, Width, Height) {
 
 UA_Shelf_Populate(*) {
     global UA_Shelf_Items, UA_Shelf_List, UA_Shelf_RowMap, UA_Shelf_Search, UA_Shelf_PinnedOnly
-    global UA_Shelf_SelectedDrawer, UA_Shelf_ShowMissing
+    global UA_Shelf_SelectedDrawer, UA_Shelf_ShowMissing, UA_Shelf_TypeFilter
     if !IsObject(UA_Shelf_List)
         return
     selected := UA_Shelf_GetSelectedItems()
     query := IsObject(UA_Shelf_Search) ? Trim(UA_Shelf_Search.Value) : ""
     pinnedOnly := IsObject(UA_Shelf_PinnedOnly) && UA_Shelf_PinnedOnly.Value
+    typeFilter := IsObject(UA_Shelf_TypeFilter) ? UA_Shelf_TypeFilter.Text : "All"
     UA_Shelf_List.Opt("-Redraw")
     try {
         UA_Shelf_List.Delete(), UA_Shelf_RowMap := []
@@ -150,6 +157,8 @@ UA_Shelf_Populate(*) {
                 drawer := HasProp(item, "drawer") ? item.drawer : "Quick Drop"
                 if UA_Shelf_SelectedDrawer != "All" && drawer != UA_Shelf_SelectedDrawer
                     continue
+                if typeFilter != "All" && item.type != StrLower(typeFilter)
+                    continue
                 missing := item.type != "text" && !FileExist(item.value)
                 if missing && IsObject(UA_Shelf_ShowMissing) && !UA_Shelf_ShowMissing.Value
                     continue
@@ -159,8 +168,8 @@ UA_Shelf_Populate(*) {
                 dir := ""
                 if item.type != "text"
                     SplitPath(item.value, , &dir)
-                kind := item.type = "text" ? "Text" : (!FileExist(item.value) ? "Missing" : (InStr(FileExist(item.value), "D") ? "Folder" : "File"))
-                row := UA_Shelf_List.Add("", item.pinned ? "Pin" : "", name, dir, kind)
+                kind := item.type = "text" ? "" : (!FileExist(item.value) ? "⚠" : (InStr(FileExist(item.value), "D") ? "📁" : "📄"))
+                row := UA_Shelf_List.Add("", item.pinned ? "Pin" : "", kind, name, dir)
                 UA_Shelf_RowMap.Push(index)
                 for previous in selected
                     if previous = item {
@@ -170,7 +179,7 @@ UA_Shelf_Populate(*) {
             }
         }
     } finally UA_Shelf_List.Opt("+Redraw")
-    UA_Shelf_List.ModifyCol(1, 45), UA_Shelf_List.ModifyCol(2, 245), UA_Shelf_List.ModifyCol(3, 370), UA_Shelf_List.ModifyCol(4, 75)
+    UA_Shelf_List.ModifyCol(1, 45), UA_Shelf_List.ModifyCol(2, "Center 50"), UA_Shelf_List.ModifyCol(3, 260), UA_Shelf_List.ModifyCol(4, 380)
     UA_Shelf_UpdateStatus()
 }
 
@@ -693,14 +702,17 @@ UA_Shelf_DuplicateSelected(*) {
     if !paths.Length
         return UA_Shelf_UpdateStatus("Select existing files or folders to duplicate.")
     root := UA_Shelf_GetCacheDir("Files"), DirCreate(root), made := 0
+    batch := UA_FileUndo_Begin("Shelf", "Duplicate to Cache")
     for source in paths {
         SplitPath(source, &name)
         dest := UA_Shelf_UniquePath(root "\" name)
         try {
             InStr(FileExist(source), "D") ? DirCopy(source, dest) : FileCopy(source, dest)
             UA_Shelf_AddPath(dest, false), made++
+            UA_FileUndo_Record(batch, "copy", source, dest, InStr(FileExist(source), "D") != 0)
         }
     }
+    UA_FileUndo_Commit(batch)
     UA_Shelf_Save(), UA_Shelf_Populate(), UA_Shelf_UpdateStatus("Created " made " independent duplicate(s) in " root)
 }
 

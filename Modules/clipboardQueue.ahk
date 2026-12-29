@@ -126,6 +126,7 @@ UA_PasteQueue(destinationOverride := "") {
 UA_Queue_Process(destinationDir) {
     global UA_ClipQueue
     pending := [], copied := 0, failed := 0, sampleFailures := []
+    batch := UA_FileUndo_Begin("Clipboard Queue", "Queue Paste")
     ; An unsuccessful operation retains its original copy/cut mode for retry.
     for entry in UA_ClipQueue.Clone() {
         try {
@@ -142,7 +143,8 @@ UA_Queue_Process(destinationDir) {
             if FileExist(destinationPath)
                 throw Error("Destination already exists; nothing was overwritten.")
 
-            if InStr(FileGetAttrib(sourcePath), "D") {
+            isDir := InStr(FileGetAttrib(sourcePath), "D") != 0
+            if isDir {
                 ; Reject recursive folder copies/moves into their own trees.
                 sourceRoot := StrLower(RTrim(sourcePath, "\")) "\"
                 targetRoot := StrLower(RTrim(destinationDir, "\")) "\"
@@ -159,6 +161,7 @@ UA_Queue_Process(destinationDir) {
                     FileMove(sourcePath, destinationPath, false)
             }
             copied++
+            UA_FileUndo_Record(batch, operation = "copy" ? "copy" : "move", sourcePath, destinationPath, isDir)
         } catch as err {
             failed++
             pending.Push(entry)
@@ -168,6 +171,7 @@ UA_Queue_Process(destinationDir) {
         }
     }
     UA_ClipQueue := pending
+    UA_FileUndo_Commit(batch)
     return Map("succeeded", copied, "failed", failed, "errors", sampleFailures)
 }
 

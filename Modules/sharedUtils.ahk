@@ -132,6 +132,24 @@ UA_Config_Write(path, value) {
     }
 }
 
+; Capture the directory entry's identity, including links. Creation time guards
+; against a deleted file's index being reused for a replacement.
+UA_FileIdentity(path) {
+    handle := DllCall("CreateFileW", "WStr", path, "UInt", 0x80, "UInt", 7, "Ptr", 0,
+        "UInt", 3, "UInt", 0x02200000, "Ptr", 0, "Ptr")
+    if handle = -1
+        return ""
+    try {
+        info := Buffer(52, 0)
+        if !DllCall("GetFileInformationByHandle", "Ptr", handle, "Ptr", info)
+            return ""
+        if !NumGet(info, 44, "UInt") && !NumGet(info, 48, "UInt")
+            return ""
+        return Format("{:08X}:{:08X}{:08X}:{:08X}{:08X}", NumGet(info, 28, "UInt"), NumGet(info, 44, "UInt"),
+            NumGet(info, 48, "UInt"), NumGet(info, 8, "UInt"), NumGet(info, 4, "UInt"))
+    } finally DllCall("CloseHandle", "Ptr", handle)
+}
+
 
 ; Clipboard exports default to the native Windows Desktop (including
 ; redirected/OneDrive desktops). Explorer may supply a destination folder.

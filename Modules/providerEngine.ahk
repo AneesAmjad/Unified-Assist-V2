@@ -332,6 +332,7 @@ UA_Provider_OnForegroundEvent(hHook, event, hwnd, idObject, idChild, thread, tim
     try if (idObject = 0 && hwnd) {
         UA_Provider_PushMRUWindow(hwnd)
         UA_Auto_EventForeground(hwnd)
+        UA_QAP_PanelOnForeground(hwnd)
     }
 }
 

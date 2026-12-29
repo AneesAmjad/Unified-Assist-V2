@@ -113,6 +113,8 @@ UA_Settings_Define() {
     UA_Settings_Add("rename_replace", "Folder Management", "Find & Replace", "", "Files", (*) => UA_SR_Open("replace"))
     UA_Settings_Add("rename_csv", "Folder Management", "Rename from CSV", "", "Files", (*) => UA_SR_Open("csv"))
     UA_Settings_Add("rename_undo", "Folder Management", "Undo Last Rename", "", "Global", (*) => UA_SR_Undo())
+    UA_Settings_Add("file_undo", "Folder Management", "Undo Last File Operation", "", "Global", (*) => UA_FileUndo_UndoLast())
+    UA_Settings_Add("file_undo_history", "Folder Management", "File Operation History...", "", "Global", (*) => UA_FileUndo_Show())
     UA_Settings_Add("create_folder", "Folder Management", "Create folder and move selection", "#+g", "Files", (*) => UA_createAndMove())
     UA_Settings_Add("move_folder", "Folder Management", "Move selection to existing folder", "^#g", "Files", (*) => UA_moveToExistingFolder())
     UA_Settings_Add("folder_tree", "Tree View", "Show folder tree", "!t", "Files", (*) => UA_ShowTreeStructure())
@@ -221,6 +223,7 @@ UA_Settings_Define() {
     qap := UA_QAP_Config.Get("settings", Map())
     UA_Settings_Add("qap_mouse", "Quick Access Popup", "Open popup (mouse)", qap.Get("mouseHotkey", "^MButton"), "Global", (*) => UA_QAP_Show("mouse"))
     UA_Settings_Add("qap_keyboard", "Quick Access Popup", "Open popup (keyboard)", qap.Get("keyboardHotkey", "#!Space"), "Global", (*) => UA_QAP_Show("keyboard"))
+    UA_Settings_Add("qap_panel", "Quick Access Popup", "Show / hide context panel", "", "Global", (*) => UA_QAP_PanelToggle())
     ; Named menus participate in the existing shortcut registry. Their
     ; defaults are empty; assign independent hotkeys in UA Settings.
     for named in UA_QAP_Config.Get("menus", [])
@@ -434,7 +437,7 @@ UA_Settings_ActionAliases() {
         "triage_archive", ["triage_a"], "triage_delete", ["triage_d"], "triage_project", ["triage_p"],
         "triage_rename_later", ["triage_r"], "triage_skip", ["triage_s"], "triage_open_folder", ["triage_o"],
         "terminal_here", ["terminal"], "terminal", ["terminal_open"], "action_palette", ["palette"],
-        "quick_access_popup", ["qap_mouse", "qap_taskbar", "qap_keyboard"],
+        "quick_access_popup", ["qap_mouse", "qap_taskbar", "qap_keyboard", "qap_panel"],
         "pie_launcher", ["pie_toggle", "pie_wheel"], "open_shelf", ["shelf_toggle"], "running_programs", ["running_apps"],
         "pip_toggle", ["pip_toggle", "pip_toggle_mouse"])
     return aliases

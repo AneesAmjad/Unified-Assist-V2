@@ -32,6 +32,7 @@ Press and release the leader, then press and release the follow-up keys. The gui
 | F M C / M / T / U / S | Create-and-move / move / transfer / unpack / simplify structure |
 | F X E / S / J | Extract separately / split / join |
 | F H B / A | Shelf bubble / add selection |
+| F U Z / F U H | Undo last file operation / file operation history |
 | F O / F P | Explorer / paste as file on desktop |
 | F V D / T / I / L / G | Explorer details / thumbnails / large icons / list / grouping |
 | T G / T B | General Text / Code Cleanup clipboard presets |
