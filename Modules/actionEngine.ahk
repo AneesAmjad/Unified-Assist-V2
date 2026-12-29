@@ -194,6 +194,28 @@ UA_Action_Invoke(key, ctx, rawResult := false) {
 }
 
 UA_GetActions() {
+    return UA_Action_BuildCatalog(true)
+}
+
+; Only built-in names are immutable. Resolve user-defined entries live.
+UA_Action_Label(key) {
+    static labels := Map()
+    if !labels.Count {
+        built := Map()
+        built.CaseSense := "Off"
+        for action in UA_Action_BuildCatalog(false)
+            built[action.key] := action.name
+        labels := built
+    }
+    if labels.Has(key)
+        return labels[key]
+    for action in UA_GetActions()
+        if action.key = key
+            return action.name
+    return key
+}
+
+UA_Action_BuildCatalog(includeDynamic) {
     UA_actions := []
     UA_actions.Push({key:"automation", name:"Automation: Open", shortcut:"", context:"global"})
     UA_actions.Push({key:"automation_record", name:"Automation: Start / stop recording", shortcut:"", context:"global"})
@@ -218,7 +240,8 @@ UA_GetActions() {
     UA_actions.Push({key:"quickadd_open_archive", name:"Open QuickAdd Capture Archive", shortcut:"", context:"global"})
     UA_actions.Push({key:"open_inbox", name:"Open Today's Inbox", shortcut:"Win+Alt+O", context:"global"})
     UA_actions.Push({key:"triage_mode", name:"Start File Triage Mode", shortcut:"Win+Alt+J", context:"global"})
-    UA_TriageAI_AppendActions(UA_actions)
+    if includeDynamic
+        UA_TriageAI_AppendActions(UA_actions)
     UA_actions.Push({key:"calc", name:"Launch Calculator", shortcut:"Pause", context:"global"})
     UA_actions.Push({key:"advanced_calc", name:"Advanced Multi-Row Calculator", shortcut:"Shift+Pause", context:"global"})
     UA_actions.Push({key:"close_class", name:"Close Active Window Class", shortcut:"Ctrl+Shift+Right Click", context:"global"})
@@ -229,8 +252,10 @@ UA_GetActions() {
     UA_actions.Push({key:"mwt_hide", name:"Hide Active Window to Tray", shortcut:"Ctrl+Win+H", context:"global"})
     UA_actions.Push({key:"mwt_unhide_last", name:"Restore Last Hidden Window", shortcut:"Ctrl+Win+U", context:"global"})
     UA_actions.Push({key:"mwt_hide_mouse", name:"Hide Window Under Cursor to Tray", shortcut:"Win+Right Click", context:"global"})
-    UA_ER_AppendActions(UA_actions)
-    UA_Chain_AppendActions(UA_actions)
+    if includeDynamic
+        UA_ER_AppendActions(UA_actions)
+    if includeDynamic
+        UA_Chain_AppendActions(UA_actions)
     UA_actions.Push({key:"tree", name:"Show Folder Tree Structure", shortcut:"Alt+T", context:"explorer"})
     UA_actions.Push({key:"archive", name:"Archive Selection", shortcut:"Win+Shift+Z", context:"global"})
     UA_actions.Push({key:"extract_here", name:"Extract Archives Here", shortcut:"Win+Shift+E", context:"global"})
@@ -285,8 +310,10 @@ UA_GetActions() {
     UA_actions.Push({key:"text_snippets", name:"Edit Text Snippets", shortcut:"", context:"global"})
     UA_actions.Push({key:"text_actions", name:"Text Actions: Open Menu", shortcut:"", context:"global"})
     UA_actions.Push({key:"text_cleanup", name:"Text Cleanup", shortcut:"", context:"global"})
-    UA_TC_AppendPresetActions(UA_actions)
-    UA_FT_AppendPresetActions(UA_actions)
+    if includeDynamic
+        UA_TC_AppendPresetActions(UA_actions)
+    if includeDynamic
+        UA_FT_AppendPresetActions(UA_actions)
     UA_actions.Push({key:"text_upper", name:"Text Actions: UPPERCASE Selection", shortcut:"", context:"global"})
     UA_actions.Push({key:"text_lower", name:"Text Actions: lowercase Selection", shortcut:"", context:"global"})
     UA_actions.Push({key:"text_title", name:"Text Actions: Title Case Selection", shortcut:"", context:"global"})
@@ -324,6 +351,8 @@ UA_GetActions() {
     UA_actions.Push({key:"modifier_recovery", name:"Release Stuck Modifier Keys", shortcut:"", context:"global"})
     UA_actions.Push({key:"monitor_off", name:"Turn Off Monitor", shortcut:"", context:"global"})
     UA_actions.Push({key:"paste_as_file_desktop", name:"Paste as File on Desktop", shortcut:"", context:"global"})
+    if !includeDynamic
+        return UA_actions
     shortcutLabels := UA_Settings_ShortcutLabels()
     for action in UA_actions
         action.shortcut := UA_Settings_ActionShortcut(action.key, action.shortcut, shortcutLabels)
@@ -337,12 +366,7 @@ UA_ExecuteAction(UA_key, UA_sourceHwnd := 0) => UA_Diag_Action(UA_key, UA_source
 UA_ExecuteActionResult(UA_key, UA_sourceHwnd := 0) {
     global UA_MM_ActionModules
     module := UA_MM_ActionModules.Get(UA_key, "Actions")
-    label := UA_key
-    for action in UA_GetActions()
-        if action.key = UA_key {
-            label := action.name
-            break
-        }
+    label := UA_Action_Label(UA_key)
     try return UA_ExecuteActionImpl(UA_key, UA_sourceHwnd)
     catch as err {
         UA_Diag_Record(module, label, err)

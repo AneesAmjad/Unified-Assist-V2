@@ -601,7 +601,7 @@ UA_FP_ShowSettings(*) {
     }
     CheckWatches() {
         try {
-            UA_FP_WatchTick()
+            UA_FP_WatchTick(true)
             status.Text := UA_FP_WatchDiagnostics()
         } catch as err
             status.Text := "Watch check failed: " err.Message
@@ -683,7 +683,55 @@ UA_FP_SettingAll() {
     return result
 }
 
-UA_FP_WatchTick() {
+; A state owns its handle. Replacing or removing that state releases it.
+class UA_FP_ChangeSignal {
+    handle := 0
+
+    __New(folder, recursive) {
+        ; Preserve ordinary polling for network and removable storage.
+        if !RegExMatch(folder, "i)^[a-z]:\\") || DriveGetType(SubStr(folder, 1, 3)) != "Fixed"
+            return
+        ; Names, directory names, attributes, size, last write and creation.
+        h := DllCall("kernel32\FindFirstChangeNotificationW", "Str", folder,
+            "Int", recursive, "UInt", 0x5F, "Ptr")
+        if h && h != -1
+            this.handle := h
+    }
+
+    __Delete() {
+        if this.handle
+            DllCall("kernel32\FindCloseChangeNotification", "Ptr", this.handle)
+    }
+
+    Changed() {
+        if !this.handle
+            return true
+        result := DllCall("kernel32\WaitForSingleObject", "Ptr", this.handle, "UInt", 0, "UInt")
+        if result = 258 ; WAIT_TIMEOUT
+            return false
+        ; Rearm before scanning so changes during the scan remain visible.
+        if result != 0 || !DllCall("kernel32\FindNextChangeNotification", "Ptr", this.handle) {
+            DllCall("kernel32\FindCloseChangeNotification", "Ptr", this.handle)
+            this.handle := 0
+        }
+        return true
+    }
+}
+
+UA_FP_ScanDue(folder, state, force := false) {
+    ; First tick always scans to cover the gap since the synchronous baseline.
+    if !state.Has("signal") {
+        state["signal"] := 0
+        try state["signal"] := UA_FP_ChangeSignal(folder, state.Get("includeSubfolders", false))
+        return true
+    }
+    signal := state["signal"]
+    elapsed := A_TickCount - state["lastScan"]
+    return !signal || signal.Changed() || force || state["pending"].Count
+        || state["ready"].Count || state["lastError"] != "" || elapsed < 0 || elapsed >= 30000
+}
+
+UA_FP_WatchTick(force := false) {
     global UA_FP_ExportWatch, UA_FP_ExportScanBusy
     if UA_FP_ExportScanBusy || !UA_ModuleEnabled("Floater")
         return
@@ -691,9 +739,12 @@ UA_FP_WatchTick() {
     hasActiveWrites := false
     try {
         for folder in UA_FP_ExportFolders() {
-            if !DirExist(folder)
-                continue
             key := StrLower(RTrim(folder, "\"))
+            if !DirExist(folder) {
+                if UA_FP_ExportWatch.Has(key) && UA_FP_ExportWatch[key].Has("signal")
+                    UA_FP_ExportWatch[key].Delete("signal")
+                continue
+            }
             if !UA_FP_ExportWatch.Has(key) {
                 ; Folder became available after the watcher was configured.
                 try {
@@ -716,9 +767,10 @@ UA_FP_WatchTick() {
                 continue
             }
             state := UA_FP_ExportWatch[key]
-            ; Do not depend on FileGetTime(folder): redirected OneDrive or
-            ; network paths may reject folder metadata reads despite listing
-            ; new entries successfully.
+            if !UA_FP_ScanDue(folder, state, force) {
+                UA_Diag_PerfRecord("Watched folder skipped (count)", 1)
+                continue
+            }
             state["lastScan"] := A_TickCount
             started := UA_Diag_NowMs()
             try {

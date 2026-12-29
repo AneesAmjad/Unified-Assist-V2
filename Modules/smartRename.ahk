@@ -323,7 +323,7 @@ UA_SR_Case(textValue, opts) {
 UA_SR_Chunks(stem) {
     chunks := [], pos := 1
     ; Keep internal single hyphens and dots (model codes, dates, versions).
-    while (found := RegExMatch(stem, "(?:(?!-{2,})[^\s_])+", &match, pos)) {
+    while (found := RegExMatch(stem, "(?:[^\s_-]|(?<!-)-(?!-))+", &match, pos)) {
         word := match[0]
         if !RegExMatch(word, "^[-]+$")
             chunks.Push({text:word, start:found, len:StrLen(word)})

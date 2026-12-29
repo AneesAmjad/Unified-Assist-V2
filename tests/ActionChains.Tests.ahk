@@ -822,8 +822,8 @@ try {
     AssertChain(rejectedStep = 8, "Invalid custom AutoHotkey steps are rejected")
 
     literal := UA_Chain_AhkString("a " Chr(34) "b" Chr(10) "c " Chr(96) "d " Chr(92) "path")
-    AssertChain(SubStr(literal, 1, 1) = Chr(34) && SubStr(literal, 0) = Chr(34)
-        && InStr(literal, Chr(34) Chr(34)) && InStr(literal, Chr(96) "n")
+    AssertChain(SubStr(literal, 1, 1) = Chr(34) && SubStr(literal, -1) = Chr(34)
+        && InStr(literal, Chr(96) Chr(34)) && InStr(literal, Chr(96) "n")
         && InStr(literal, Chr(96) Chr(96)) && !InStr(literal, Chr(10)),
         "AutoHotkey string literals escape quotes, newlines and backticks")
 
@@ -836,7 +836,7 @@ try {
     AssertChain(scriptLines[1] = "#Requires AutoHotkey v2.0"
         && scriptLines[2] = "#SingleInstance Off"
         && InStr(scriptText, "UA_Hwnd := 5678") && InStr(scriptText, "UA_Pid := 4321")
-        && InStr(scriptText, "UA_Selection := [" Chr(34) A_Temp "\a file.txt" Chr(34) ", " Chr(34) "b" Chr(34) Chr(34) "c.txt" Chr(34) "]")
+        && InStr(scriptText, "UA_Selection := [" Chr(34) A_Temp "\a file.txt" Chr(34) ", " Chr(34) "b" Chr(96) Chr(34) "c.txt" Chr(34) "]")
         && InStr(scriptText, "UA_SelectionCount := 2")
         && scriptLines[offset - 1] = "UA_Run() {"
         && InStr(scriptLines[offset], "Send ") && scriptLines[offset + 1] = "WinClose()"
@@ -892,14 +892,15 @@ try {
         marker := TestBase "\ahk-marker.txt"
         if FileExist(marker)
             FileDelete(marker)
-        ahkCtx := Map("hwnd", 0, "pid", 0, "exe", "", "class", "", "title", "probe",
+        probeTitle := "probe " Chr(34) "quoted" Chr(34) Chr(10) Chr(96) "n"
+        ahkCtx := Map("hwnd", 0, "pid", 0, "exe", "", "class", "", "title", probeTitle,
             "folder", TestBase, "selection", [TestBase "\chosen.txt"])
         successCode := "FileAppend(UA_Title " Chr(34) "|" Chr(34) " UA_Selection[1] " Chr(34) "|" Chr(34) " UA_Selection.Length, "
-            Chr(34) marker Chr(34) ", " Chr(34) "UTF-8" Chr(34) ")" Chr(10) "localValue := 2" Chr(10) "return"
+            . UA_Chain_AhkString(marker) ", " Chr(34) "UTF-8" Chr(34) ")" Chr(10) "localValue := 2" Chr(10) "return"
         success := UA_Chain_RunAhkCode(successCode, ahkCtx, 20000)
         AssertChain(success["ok"] && success["exit"] = 0 && FileExist(marker)
-            && InStr(FileRead(marker), "probe|" TestBase "\chosen.txt|1"),
-            "Custom AutoHotkey code runs with the injected context")
+            && FileRead(marker) == probeTitle "|" TestBase "\chosen.txt|1",
+            "Custom AutoHotkey code runs with the injected context " success["message"])
 
         failure := UA_Chain_RunAhkCode("x := 1" Chr(10) "throw Error(" Chr(34) "deliberate" Chr(34) ")",
             ahkCtx, 20000)

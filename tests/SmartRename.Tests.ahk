@@ -1,4 +1,10 @@
 #Requires AutoHotkey v2.0
+#Warn All, StdOut
+OnError(RenameTestFailure)
+RenameTestFailure(problem, *) {
+    FileAppend("FAIL " problem.Message " at " problem.File ":" problem.Line "`n", "*")
+    ExitApp(1)
+}
 #Include ..\Lib\Radify\Radify.ahk
 #Include ..\Modules\smartRename.ahk
 opts := Map("separator","Space","strategy","Balanced","parent",false,"protected","UAE,EN,SKU,OL","find","[X]","replace","")
@@ -73,6 +79,7 @@ Assert(UA_SR_Transform("FINAL", "", "simplify", opts) == "FINAL", "single word p
 Assert(UA_SR_Transform("1920x1080", "", "simplify", opts) == "1920x1080", "resolution only preserved")
 Assert(UA_SR_Transform("Huawei Product Poster 1920x1080 FINAL v3", "", "simplify", opts) == "Huawei Poster", "aggressive long name")
 Assert(UA_SR_Transform("Poster--1080p--ver2", "", "simplify", opts) == "Poster", "repeated separators and recognized metadata")
+Assert(UA_SR_Transform("SM-A546E---1080p----v2", "", "simplify", opts) == "SM-A546E", "long separators beside model code")
 Assert(UA_SR_Transform("Poster SM-A546E", "", "simplify", opts) == "Poster SM-A546E", "hyphenated model preserved")
 opts["ruleOverrides"] := "numbers=1,dates=1,brackets=1"
 Assert(UA_SR_Transform("2026_11_26", "", "simplify", opts) == "2026_11_26", "date survives explicit advanced rules")

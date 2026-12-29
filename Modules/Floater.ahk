@@ -856,7 +856,7 @@ UA_Floater_TopmostStyle(windowHwnd) {
     return !!(DllCall("user32\GetWindowLongW", "Ptr", windowHwnd, "Int", -20, "UInt") & 0x8)
 }
 
-UA_Floater_ZOrderInteractionBusy(includeOwnForeground := true) {
+UA_Floater_ZOrderInteractionBusy() {
     global UA_Floater_Drag, UA_FB_Drag
     ; Do not interrupt any active pointer gesture or drag/drop operation.
     if IsObject(UA_Floater_Drag) || IsObject(UA_FB_Drag) || UA_Floater_MenuState.Open
@@ -869,8 +869,11 @@ UA_Floater_ZOrderInteractionBusy(includeOwnForeground := true) {
     if DllCall("user32\GetGUIThreadInfo", "UInt", 0, "Ptr", threadInfo, "Int")
         && (NumGet(threadInfo, 4, "UInt") & 0x1E)
         return true
-    foregroundHwnd := DllCall("user32\GetForegroundWindow", "Ptr")
-    if includeOwnForeground && foregroundHwnd {
+    return false
+}
+
+UA_Floater_OwnForeground(foregroundHwnd) {
+    if foregroundHwnd {
         foregroundPid := 0
         DllCall("user32\GetWindowThreadProcessId", "Ptr", foregroundHwnd, "UInt*", &foregroundPid, "UInt")
         if foregroundPid = DllCall("kernel32\GetCurrentProcessId", "UInt")
@@ -930,9 +933,9 @@ UA_Floater_CheckTopmost(*) {
     if !DllCall("user32\IsWindowVisible", "Ptr", duckHwnd, "Int")
         || DllCall("user32\IsIconic", "Ptr", duckHwnd, "Int")
         return
-    if UA_Floater_ZOrderInteractionBusy(false)
+    if UA_Floater_ZOrderInteractionBusy()
         return
-    active := WinExist("A")
+    active := DllCall("user32\GetForegroundWindow", "Ptr")
     if active && active != duckHwnd {
         foregroundTitle := "", foregroundProcess := ""
         try foregroundTitle := WinGetTitle("ahk_id " active)
@@ -947,7 +950,7 @@ UA_Floater_CheckTopmost(*) {
             return
         }
     }
-    if UA_Floater_ZOrderInteractionBusy()
+    if UA_Floater_OwnForeground(active)
         return
     if UA_Floater_ZOrderState.Yielded {
         WinSetAlwaysOnTop(1, "ahk_id " duckHwnd)
@@ -958,7 +961,9 @@ UA_Floater_CheckTopmost(*) {
     try {
         nowTick := A_TickCount
         lostStyle := !UA_Floater_TopmostStyle(duckHwnd)
+        started := UA_Diag_NowMs()
         blockerHwnd := lostStyle ? -1 : UA_Floater_AboveBlocker(duckHwnd)
+        UA_Diag_PerfRecord("Floater overlap check (ms)", UA_Diag_NowMs() - started)
         if !blockerHwnd {
             UA_Floater_ZOrderState.Blocker := 0
             UA_Floater_ZOrderState.BlockerSince := 0

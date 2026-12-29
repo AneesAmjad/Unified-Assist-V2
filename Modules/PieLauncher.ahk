@@ -16,11 +16,8 @@ UA_Pie_Init() {
 
     OnExit(UA_Pie_Shutdown)
     UA_Pie_Initialized := true
-    try UA_Pie_CreateMenu()
-    catch as UA_error {
-        UA_Pie_Shutdown()
-        throw UA_error
-    }
+    ; Show builds a fresh menu from the active context on every invocation.
+    ; Keep GDI+ ready without rendering a disposable startup menu.
 
     ; Launcher shortcuts are registered by the unified settings registry.
 }
@@ -51,7 +48,7 @@ UA_Pie_Disable(*) {
 }
 
 ; A configured provider occupies one stable slice; its results become a submenu.
-UA_Pie_BuildItems(items, context, depth := 0) {
+UA_Pie_BuildItems(items, context, depth := 0, actions := 0) {
     if depth > 8
         throw ValueError("Pie submenus cannot exceed eight levels.")
     result := []
@@ -66,13 +63,17 @@ UA_Pie_BuildItems(items, context, depth := 0) {
         if item.Has("Icon")
             item["icon"] := item["Icon"]
         kind := item.Get("type", "")
-        action := kind = "ua_action" ? UA_Action_Get(item["action"]) : 0
+        action := 0
+        if kind = "ua_action" {
+            key := item["action"]
+            action := actions && actions.Has(key) ? actions[key] : UA_Action_Get(key)
+        }
         label := item.Get("label", IsObject(action) ? action.name : item.Get("provider", "Item"))
         reason := ""
         if !item.Get("enabled", true) || !UA_Context_Matches(item.Get("when", 0), context)
             reason := "Unavailable in this context."
         else if kind = "ua_action"
-            reason := UA_Action_Availability(item["action"], context)["reason"]
+            reason := UA_Action_Availability(item["action"], context, action)["reason"]
         slice := {text: label, image: item.Get("icon", ""), tooltip: reason = "" ? label : label " - " reason}
         if reason = "" && (kind = "provider" || kind = "submenu") {
             request := item.Clone()
@@ -80,7 +81,7 @@ UA_Pie_BuildItems(items, context, depth := 0) {
                 request["limit"] := 8
             children := kind = "provider" ? UA_Provider_Get(request, context) : item.Get("items", [])
             if children.Length
-                slice.submenu := [UA_Pie_BuildItems(children, context, depth + 1)]
+                slice.submenu := [UA_Pie_BuildItems(children, context, depth + 1, actions)]
             else
                 slice.tooltip := label " - No available items."
         } else if reason = "" && kind != "separator"
@@ -109,9 +110,15 @@ UA_Pie_Dispose(menuId) {
 UA_Pie_CreateMenu() {
     global UA_Pie_Config, UA_Pie_Context
 
+    ; Share a single current catalog across all rings and nested submenus.
+    actions := Map()
+    actions.CaseSense := "Off"
+    for action in UA_GetActions()
+        if !actions.Has(action.key)
+            actions[action.key] := action
     rings := []
     for configuredRing in UA_Pie_Config.Get("Rings", [UA_Pie_Config["Items"]])
-        rings.Push(UA_Pie_BuildItems(configuredRing, UA_Pie_Context))
+        rings.Push(UA_Pie_BuildItems(configuredRing, UA_Pie_Context, 0, actions))
 
     UA_options := {
         skin: "Minimal",
@@ -152,7 +159,9 @@ UA_Pie_Show(*) {
         UA_Pie_Init()
     global UA_Pie_Context
     UA_Pie_Context := UA_Context_Capture("mouse")
+    started := UA_Diag_NowMs()
     UA_Pie_CreateMenu()
+    UA_Diag_PerfRecord("Pie menu build (ms)", UA_Diag_NowMs() - started)
     Radify.Show(UA_Pie_Config["MenuId"], false)
     if UA_Pie_IsVisible() {
         ToolTip("Esc or click the center to close", , , 18)
@@ -163,7 +172,8 @@ UA_Pie_Show(*) {
 UA_Pie_Hide(*) {
     global UA_Pie_Config
     UA_Pie_ClearHint()
-    Radify.Close(UA_Pie_Config["MenuId"], true)
+    if Radify.menus.HasOwnProp(UA_Pie_Config["MenuId"])
+        Radify.Close(UA_Pie_Config["MenuId"], true)
 }
 
 UA_Pie_IsVisible() {

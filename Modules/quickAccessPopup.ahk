@@ -248,7 +248,7 @@ UA_QAP_ShowMenu(menuId := "", invocationType := "keyboard", sourceContext := 0) 
     named := UA_QAP_MenuById(UA_QAP_Config, menuId)
     if !IsObject(named)
         return UA_QAP_Notify("QAP menu was not found: " menuId)
-    started := A_TickCount
+    started := UA_Diag_NowMs()
     popupMenu := Menu()
     ToolTip("Loading Quick Access...", , , 17)
     try {
@@ -259,12 +259,10 @@ UA_QAP_ShowMenu(menuId := "", invocationType := "keyboard", sourceContext := 0) 
     if !added
         popupMenu.Add("(No items for this context)", (*) => 0)
     UA_QAP_ActiveMenu := popupMenu
+    UA_Diag_PerfRecord("QAP menu build (ms)", UA_Diag_NowMs() - started)
     try popupMenu.Show()
     catch as err
         UA_QAP_Notify("Unable to open QAP: " err.Message)
-    elapsed := A_TickCount - started
-    if elapsed > 100
-        OutputDebug("Unified Assist QAP opened in " elapsed " ms.`n")
 }
 
 UA_QAP_CaptureContext(InvocationType) => UA_Context_Capture(InvocationType)

@@ -424,15 +424,14 @@ UA_Chain_Quote(value) {
 ; escape sequences inserted afterwards cannot be re-escaped.
 UA_Chain_AhkString(value) {
     text := StrReplace(String(value), Chr(96), Chr(96) Chr(96))
-    text := StrReplace(text, Chr(34), Chr(34) Chr(34))
+    text := StrReplace(text, Chr(34), Chr(96) Chr(34))
     text := StrReplace(text, Chr(10), Chr(96) "n")
     text := StrReplace(text, Chr(13), Chr(96) "r")
     text := StrReplace(text, Chr(9), Chr(96) "t")
     return Chr(34) text Chr(34)
 }
 
-; Returns the generated script text. userLineOffset is the number of generated
-; lines before the user's first line, used to report line numbers as authored.
+; userLineOffset is the one-based script line where authored code begins.
 UA_Chain_AhkScript(code, ctx, errorPath, &userLineOffset) {
     lines := ["#Requires AutoHotkey v2.0", "#SingleInstance Off", "#ErrorStdOut"]
     workDir := Trim(String(ctx.Get("folder", "")))
@@ -449,10 +448,11 @@ UA_Chain_AhkScript(code, ctx, errorPath, &userLineOffset) {
     lines.Push("UA_Desktop := " UA_Chain_AhkString(A_Desktop))
     lines.Push("UA_Documents := " UA_Chain_AhkString(A_MyDocuments))
     lines.Push("UA_Now := " UA_Chain_AhkString(A_Now))
-    lines.Push("UA_SelectionCount := " (ctx.Get("selection", []) is Array ? ctx.Get("selection").Length : 0))
+    selection := ctx.Get("selection", [])
+    lines.Push("UA_SelectionCount := " (selection is Array ? selection.Length : 0))
     picked := ""
-    if ctx.Get("selection", []) is Array {
-        for path in ctx["selection"] {
+    if selection is Array {
+        for path in selection {
             if A_Index > 500
                 break
             picked .= (picked = "" ? "" : ", ") UA_Chain_AhkString(path)
@@ -460,7 +460,7 @@ UA_Chain_AhkScript(code, ctx, errorPath, &userLineOffset) {
     }
     lines.Push("UA_Selection := [" picked "]")
     lines.Push("UA_ErrorFile := " UA_Chain_AhkString(errorPath))
-    userLineOffset := lines.Length + 1
+    userLineOffset := lines.Length + 2
     lines.Push("UA_Run() {")
     lines.Push(code)
     lines.Push("}")
@@ -472,7 +472,10 @@ UA_Chain_AhkScript(code, ctx, errorPath, &userLineOffset) {
     lines.Push("    ExitApp 1")
     lines.Push("}")
     lines.Push("ExitApp 0")
-    return lines.Join("`n") "`n"
+    scriptText := ""
+    for line in lines
+        scriptText .= line "`n"
+    return scriptText
 }
 
 ; Static checks for constructs that AutoHotkey rejects inside a function body.
@@ -514,7 +517,7 @@ UA_Chain_ReadAhkError(errorPath, userLineOffset) {
         return ""
     if message = ""
         return ""
-    if RegExMatch(message, "i)line (\d+)", &match) {
+    if RegExMatch(message, " line=(\d+)$", &match) {
         authored := Integer(match[1]) - userLineOffset + 1
         if authored >= 1
             message .= " (code line " authored ")"
@@ -532,7 +535,6 @@ UA_Chain_RunAhkScript(scriptText, timeoutMs, cancelToken := 0, switches := "") {
     }
     stamp := DllCall("GetCurrentProcessId", "UInt") "_" A_TickCount "_" Random(100000, 999999)
     scriptPath := A_Temp "\UA-Chain-" stamp ".ahk"
-    errorPath := A_Temp "\UA-Chain-" stamp ".err.txt"
     try {
         FileAppend(scriptText, scriptPath, "UTF-8")
     } catch as err {
@@ -542,7 +544,8 @@ UA_Chain_RunAhkScript(scriptText, timeoutMs, cancelToken := 0, switches := "") {
     pid := 0, handle := 0
     try {
         Run(UA_Chain_Quote(A_AhkPath) " /ErrorStdOut " switches " " UA_Chain_Quote(scriptPath), , "Hide", &pid)
-        handle := DllCall("kernel32\OpenProcess", "UInt", 0x1000, "Int", 0, "UInt", pid, "Ptr")
+        ; PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE for timeout/cancel.
+        handle := DllCall("kernel32\OpenProcess", "UInt", 0x1001, "Int", 0, "UInt", pid, "Ptr")
         deadline := A_TickCount + Max(timeoutMs, UA_Chain_MinAhkTimeoutMs())
         loop {
             if IsObject(cancelToken) && cancelToken.Get("cancelled", false) {
@@ -571,16 +574,14 @@ UA_Chain_RunAhkScript(scriptText, timeoutMs, cancelToken := 0, switches := "") {
                 try ProcessClose(pid)
             result["message"] := result["cancelled"]
                 ? "Stopped while custom AutoHotkey code was running."
-                : "Custom AutoHotkey code did not finish within " Max(timeoutMs, 0) " ms and was terminated."
+                : "Custom AutoHotkey code timed out after " Max(timeoutMs, 0) " ms and was terminated."
         } else if result["exit"] = 0 {
             result["ok"] := true
         } else if result["exit"] = 2 {
             result["message"] := "AutoHotkey could not load this code. Check for a syntax error, "
                 . "or use External Run for scripts that need directives, hotkeys or hotstrings."
         } else {
-            message := result["exit"] = 1 ? UA_Chain_ReadAhkError(errorPath, 1) : ""
-            result["message"] := message != "" ? message
-                : result["exit"] = 1 ? "Custom AutoHotkey code failed."
+            result["message"] := result["exit"] = 1 ? "Custom AutoHotkey code failed."
                 : "Custom AutoHotkey code exited with code " result["exit"] "."
         }
     } catch as err {
@@ -589,7 +590,6 @@ UA_Chain_RunAhkScript(scriptText, timeoutMs, cancelToken := 0, switches := "") {
         if handle
             DllCall("kernel32\CloseHandle", "Ptr", handle)
         try FileDelete(scriptPath)
-        try FileDelete(errorPath)
     }
     return result
 }
@@ -600,10 +600,17 @@ UA_Chain_RunAhkCode(code, ctx, timeoutMs, cancelToken := 0) {
     errorPath := A_Temp "\UA-Chain-" stamp ".err.txt"
     offset := 0
     scriptText := UA_Chain_AhkScript(code, ctx, errorPath, &offset)
-    result := UA_Chain_RunAhkScript(scriptText, timeoutMs, cancelToken)
-    if result["exit"] = 1
-        result["message"] := UA_Chain_ReadAhkError(errorPath, offset)
-    return result
+    try {
+        result := UA_Chain_RunAhkScript(scriptText, timeoutMs, cancelToken)
+        if result["exit"] = 1 {
+            detail := UA_Chain_ReadAhkError(errorPath, offset)
+            if detail != ""
+                result["message"] := detail
+        }
+        return result
+    } finally {
+        try FileDelete(errorPath)
+    }
 }
 
 ; Load-time check used before saving. Only the exit code is observable, so the

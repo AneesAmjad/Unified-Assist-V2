@@ -171,10 +171,17 @@ UA_HC_Toggle(*) {
         UA_HC_Enable()
 }
 
+UA_HC_HasTrigger(corners) {
+    for name, corner in corners
+        if corner["enabled"] && (corner["action"] != "" || corner.Has("item"))
+            return true
+    return false
+}
+
 UA_HC_ApplySettings() {
     global UA_HC_Config, UA_HC_State
     SetTimer(UA_HC_Poll, 0)
-    if UA_HC_Config["Enabled"]
+    if UA_HC_Config["Enabled"] && UA_HC_HasTrigger(UA_HC_Config["corners"])
         SetTimer(UA_HC_Poll, UA_HC_Config["settings"]["pollInterval"])
     if (!IsSet(UA_HC_State) || !IsObject(UA_HC_State))
         UA_HC_State := Map("Current", "", "EnteredAt", 0, "Armed", true, "LastFire", 0, "LastX", "", "LastY", "")

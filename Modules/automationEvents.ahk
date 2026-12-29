@@ -181,7 +181,7 @@ UA_Auto_EventFileSnapshot(folder) {
 ; observations of new/modified files, and acknowledge deletes without firing.
 UA_Auto_EventStable(state, current) {
     if !state["ready"] {
-        state["known"] := current, state["pending"] := Map(), state["ready"] := true
+        state["known"] := current.Clone(), state["pending"] := Map(), state["ready"] := true
         return false
     }
     known := state["known"], pending := state["pending"], changed := false
@@ -209,6 +209,12 @@ UA_Auto_EventStable(state, current) {
     return changed
 }
 
+UA_Auto_ProcessRunning(target, results) {
+    if !results.Has(target)
+        results[target] := !!ProcessExist(target)
+    return results[target]
+}
+
 UA_Auto_EventTick(*) {
     global UA_Auto_EventRules, UA_Auto_EventBusy, UA_Auto_EventStates
     if UA_Auto_EventBusy || !UA_ModuleEnabled("Automation")
@@ -216,7 +222,7 @@ UA_Auto_EventTick(*) {
     UA_Auto_EventBusy := true
     try {
         ; Share one snapshot per folder per tick even when several tasks watch it.
-        snapshots := Map()
+        snapshots := Map(), processes := Map()
         rules := UA_Auto_EventRules
         for taskName, rule in rules {
             if ObjPtr(rules) != ObjPtr(UA_Auto_EventRules)
@@ -226,7 +232,7 @@ UA_Auto_EventTick(*) {
             state := UA_Auto_EventState(taskName)
             try {
                 if rule["kind"] = "launch" {
-                    matched := !!ProcessExist(rule["target"])
+                    matched := UA_Auto_ProcessRunning(rule["target"], processes)
                     if state["ready"] && matched && !state["matched"]
                         UA_Auto_EventQueue(taskName, rule, state)
                     state["ready"] := true, state["matched"] := matched
@@ -240,7 +246,7 @@ UA_Auto_EventTick(*) {
                         snapshots[key] := UA_Auto_EventFileSnapshot(folder)
                     if ObjPtr(rules) != ObjPtr(UA_Auto_EventRules) || !UA_ModuleEnabled("Automation")
                         return
-                    if UA_Auto_EventStable(state, snapshots[key].Clone())
+                    if UA_Auto_EventStable(state, snapshots[key])
                         UA_Auto_EventQueue(taskName, rule, state)
                 }
             } catch {

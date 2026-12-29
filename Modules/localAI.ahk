@@ -48,7 +48,6 @@ UA_AI_Init() {
     configDir := localAppData "\UnifiedAssist\AI"
     UA_AI_ConfigPath := configDir "\LocalAI.json"
     DirCreate(configDir)
-    UA_AI_CleanupStaleWorkDirs()
 
     if FileExist(UA_AI_ConfigPath) {
         try UA_AI_Config := UA_AI_LoadConfig()

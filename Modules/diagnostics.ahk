@@ -46,6 +46,13 @@ UA_Diag_PerfRecord(name, elapsedMs) {
     entry["last"] := elapsedMs
 }
 
+UA_Diag_StartupStep(name) {
+    global UA_StartupStep
+    now := UA_Diag_NowMs()
+    UA_Diag_PerfRecord("Startup " name " (ms)", now - UA_StartupStep)
+    UA_StartupStep := now
+}
+
 UA_Diag_FormatDuration(ms) {
     totalSec := Max(0, Floor(ms / 1000))
     hours := Floor(totalSec / 3600)
@@ -251,15 +258,18 @@ UA_Diag_Hotkey(binding, hotkey) {
             return false
         }
     }
+    started := UA_Diag_NowMs()
     try {
         ; Never automatically retry operations that might have changed files.
-        safe := Map("calculator", 1, "advanced_calc", 1, "running_apps", 1, "palette", 1, "inbox", 1,
+        static safe := Map("calculator", 1, "advanced_calc", 1, "running_apps", 1, "palette", 1, "inbox", 1,
             "qap_mouse", 1, "qap_keyboard", 1, "qap_taskbar", 1, "explorer_go", 1, "pie_wheel", 1)
         context := UA_Diag_Context(0, binding["Id"] = "explorer_go" || binding["Id"] = "qap_taskbar")
+        UA_Diag_PerfRecord("Shortcut preparation (ms)", UA_Diag_NowMs() - started)
         return UA_Diag_Run(module, binding["Label"], (*) => binding["Callback"].Call(hotkey), safe.Has(binding["Id"]), context)
     } finally {
         if IsObject(token)
             UA_Diag_ExclusiveRelease(group, token)
+        UA_Diag_PerfRecord("Shortcut including handler (ms)", UA_Diag_NowMs() - started)
         ; Clear any modifier left logically down (without physical press) after
         ; Win/Ctrl/Alt/Shift hotkeys trigger focus changes like Win+A Quick Note.
         if RegExMatch(hotkey, "[#^!+]") && IsSet(UA_WM_ClearStaleModifiers)
@@ -272,15 +282,14 @@ UA_Diag_Action(key, sourceHwnd := 0) {
     if !UA_MM_ActionEnabled(key)
         return UA_ExecuteActionImpl(key, sourceHwnd)
     module := UA_MM_ActionModules.Get(key, "Actions")
-    label := key
-    for action in UA_GetActions()
-        if action.key = key {
-            label := action.name
-            break
-        }
-    safe := Map("calc", 1, "advanced_calc", 1, "open_inbox", 1, "open_explorer", 1,
+    started := UA_Diag_NowMs()
+    label := UA_Action_Label(key)
+    static safe := Map("calc", 1, "advanced_calc", 1, "open_inbox", 1, "open_explorer", 1,
         "action_palette", 1, "quick_access_popup", 1, "pie_launcher", 1, "running_programs", 1)
-    return UA_Diag_Run(module, label, (*) => UA_ExecuteActionImpl(key, sourceHwnd), safe.Has(key), UA_Diag_Context(sourceHwnd))
+    context := UA_Diag_Context(sourceHwnd)
+    UA_Diag_PerfRecord("Action preparation (ms)", UA_Diag_NowMs() - started)
+    try return UA_Diag_Run(module, label, (*) => UA_ExecuteActionImpl(key, sourceHwnd), safe.Has(key), context)
+    finally UA_Diag_PerfRecord("Action including handler (ms)", UA_Diag_NowMs() - started)
 }
 
 UA_Diag_Record(module, action, errorInfo, retry := 0, context := 0) {

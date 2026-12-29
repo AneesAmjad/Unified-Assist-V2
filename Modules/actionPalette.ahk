@@ -24,6 +24,7 @@ UA_ShowActionPalette() {
         }
     }
     ; One search snapshot per opening, including the original window's context.
+    started := UA_Diag_NowMs()
     UA_AP_SourceCache := Map()
     UA_AP_SourceHwnd := WinExist("A")
     UA_AP_Context := UA_Context_Capture("keyboard", UA_AP_SourceHwnd)
@@ -74,6 +75,7 @@ UA_ShowActionPalette() {
     Theme.ApplyNative(ActionPalette)
 
     ogcEditUA_AP_Search.Focus()
+    UA_Diag_PerfRecord("Palette open (ms)", UA_Diag_NowMs() - started)
 }
 
 UA_GetContext() => UA_Context_Capture()["uaContext"]
@@ -96,6 +98,7 @@ UA_AP_Refresh(UA_query) {
     ; Keep old rows visible while matching, but do not let Enter dispatch
     ; a stale selection during a potentially slow first provider request.
     UA_AP_FilteredActions := []
+    started := UA_Diag_NowMs()
     apMatches := UA_AP_SearchItems(UA_query, UA_AP_Context)
     ogcUA_AP_List.Opt("-Redraw")
     try {
@@ -109,6 +112,7 @@ UA_AP_Refresh(UA_query) {
         ogcUA_AP_List.Modify(1, "Select Focus Vis")
         UA_AP_FilteredActions := apMatches
     } finally ogcUA_AP_List.Opt("+Redraw")
+    UA_Diag_PerfRecord("Palette refresh (ms)", UA_Diag_NowMs() - started)
 }
 
 UA_AP_SearchItems(query, context) {
