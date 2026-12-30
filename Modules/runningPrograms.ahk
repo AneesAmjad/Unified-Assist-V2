@@ -63,8 +63,10 @@ UA_ShowRunningPrograms() {
     ogcButtonRP_ResumeAll := RunningProgGui.Add("Button", "x280 y520 w130 h30", "Resume All")
     ogcButtonRP_ResumeAll.OnEvent("Click", UA_Pause_ResumeAll)
     RunningProgGui.Add("Button", "x420 y520 w120 h30 vRP_Allowlist", "Allowlist...").OnEvent("Click", UA_RP_OpenSuspendAllowlist)
+    RunningProgGui.Add("Button", "x550 y520 w160 h30 vRP_Cleanup", "Process Cleanup...").OnEvent("Click", UA_Cleanup_Show)
 
     UA_RP_RefreshList("Full")
+    UA_Cleanup_Panel.SetRunningProgramsOwner(RunningProgGui)
     RunningProgGui.Show("w760 h580")
     Theme.ApplyControls(RunningProgGui)
     ogcRP_List.Focus()
@@ -454,6 +456,8 @@ UA_RP_GuiClose(*) {
     global ogcButtonRP_Switch, ogcButtonRP_Refresh, ogcButtonRP_Close, ogcButtonRP_EndTask, ogcButtonRP_Resume, ogcButtonRP_Suspend, ogcButtonRP_Efficiency, ogcButtonRP_ResumeAll
     global RP_Windows, RP_Displayed, RP_LastRow
     old := RunningProgGui
+    if IsObject(old)
+        UA_Cleanup_Panel.SetRunningProgramsOwner()
     ; Clear references BEFORE Destroy sends Size/Change/ItemSelect events.
     RunningProgGui := 0
     ogcRP_EditSearch := 0, ogcRP_List := 0
@@ -483,4 +487,5 @@ UA_RP_GuiSize(thisGui, MinMax, Width, Height) {
     ogcButtonRP_Efficiency.Move(130, Height - 44)
     ogcButtonRP_ResumeAll.Move(280, Height - 44)
     thisGui["RP_Allowlist"].Move(420, Height - 44)
+    thisGui["RP_Cleanup"].Move(550, Height - 44)
 }

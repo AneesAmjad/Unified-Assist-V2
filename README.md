@@ -4,6 +4,8 @@
 
 Windows desktop utilities built with AutoHotkey v2 and PowerShell.
 
+[Process Cleanup](docs/PROCESS-CLEANUP.md) lets you review optional Windows services and background apps, save named profiles and run a one-time cleanup from Running Programs.
+
 ## Repository layout
 
 - `Unified-Assist-v2.ahk` — main entry point.

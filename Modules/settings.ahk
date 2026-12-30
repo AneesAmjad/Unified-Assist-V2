@@ -76,6 +76,7 @@ UA_Settings_Define() {
     UA_Settings_Add("tray_restore", "Minimize To Tray", "Restore last hidden window", "^#u", "Global", (*) => MWT_UnMinimizeLast())
     UA_Settings_Add("tray_hide_mouse", "Minimize To Tray", "Hide window under mouse", "#+RButton", "Global", (*) => MWT_HideUnderMouse())
     UA_Settings_Add("running_apps", "Running Programs", "Show running programs", "^!#p", "Global", (*) => UA_ShowRunningPrograms(), "$")
+    UA_Settings_Add("process_cleanup", "Process Cleanup", "Review background apps", "", "Global", UA_Cleanup_Show, "$")
     ; Both wheel scopes use the same cached window snapshot/activation engine.
     ; Exact (non-wildcard) modifiers keep Win+Shift distinct from Win+Shift+Alt.
     UA_Settings_Add("instant_apps_next", "Instant Switching", "Next application", "#+WheelDown", "Global", (*) => UA_IS_Wheel("apps", 1))

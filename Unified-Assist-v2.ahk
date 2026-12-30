@@ -58,6 +58,7 @@ SetTitleMatchMode(2)
 #Include Modules\appWindowActions.ahk
 #Include Modules\processPauseNative.ahk
 #Include Modules\processPause.ahk
+#Include Modules\processCleanup.ahk
 #Include Modules\windowDock.ahk
 #Include Modules\pictureInPicture.ahk
 #Include Modules\quickItemEditor.ahk
@@ -295,6 +296,9 @@ UA_MM_AddMenuItem("Input Lock...", UA_IL_Show)
 UA_MM_Register("Explorer Context Menu")
 UA_MM_Register("Wheel Volume")
 UA_MM_Register("Running Programs", true, 0, UA_Pause_SignalAll)
+UA_MM_Register("Process Cleanup")
+UA_MM_AddMenuItem("Process Cleanup...", UA_Cleanup_Show)
+UA_MM_MapActions("Process Cleanup", "process_cleanup")
 UA_MM_Register("Instant Switching", true, 0, UA_IS_Reset)
 UA_MM_MapActions("Quick Capture Inbox", "new_note", "zoom_in_note", "zoom_out_note",
     "quick_capture", "scratchpad", "quick_capture_screenshot", "open_inbox",
